@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hmmly-audio", "crates/hmmly-random", "crates/hmmly-text", "crates/hmmly-tokenizer"]
+members = ["crates/hmmly-audio", "crates/hmmly-corpus", "crates/hmmly-instruct", "crates/hmmly-random", "crates/hmmly-text", "crates/hmmly-tokenizer"]
 
 [workspace.package]
 version = "0.1.0"
@@ -19,3 +19,5 @@ pedantic = { level = "deny", priority = -1 }
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 hmmly-random = { path = "crates/hmmly-random" }
 hmmly-tokenizer = { path = "crates/hmmly-tokenizer" }
+hmmly-text = { path = "crates/hmmly-text" }
+hmmly-instruct = { path = "crates/hmmly-instruct" }

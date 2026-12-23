@@ -2,6 +2,7 @@
 //! a URL) into clean text.
 
 mod html;
+pub mod qa;
 pub mod screenplay;
 pub mod source_kind;
 

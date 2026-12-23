@@ -34,6 +34,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hmmly-corpus"
+version = "0.1.0"
+dependencies = [
+ "hmmly-instruct",
+ "hmmly-random",
+ "hmmly-text",
+ "hmmly-tokenizer",
+]
+
+[[package]]
+name = "hmmly-instruct"
+version = "0.1.0"
+dependencies = [
+ "hmmly-text",
+ "hmmly-tokenizer",
+]
+
+[[package]]
 name = "hmmly-random"
 version = "0.1.0"
 
