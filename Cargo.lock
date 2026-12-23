@@ -5,3 +5,14 @@ version = 4
 [[package]]
 name = "hmmly-audio"
 version = "0.1.0"
+
+[[package]]
+name = "hmmly-random"
+version = "0.1.0"
+
+[[package]]
+name = "hmmly-tokenizer"
+version = "0.1.0"
+dependencies = [
+ "hmmly-random",
+]

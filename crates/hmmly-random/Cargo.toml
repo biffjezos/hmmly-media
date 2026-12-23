@@ -1,0 +1,10 @@
+[package]
+name = "hmmly-random"
+description = "The random source interface HMMly media crates take from their caller"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

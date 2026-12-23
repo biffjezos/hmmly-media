@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hmmly-audio"]
+members = ["crates/hmmly-audio", "crates/hmmly-random", "crates/hmmly-tokenizer"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,3 +14,6 @@ missing_docs = "deny"
 
 [workspace.lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+
+[workspace.dependencies]
+hmmly-random = { path = "crates/hmmly-random" }
