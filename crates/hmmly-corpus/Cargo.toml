@@ -1,0 +1,16 @@
+[package]
+name = "hmmly-corpus"
+description = "A training corpus in memory: sources, held-out split, batch sampling"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hmmly-instruct.workspace = true
+hmmly-random.workspace = true
+hmmly-text.workspace = true
+hmmly-tokenizer.workspace = true
+
+[lints]
+workspace = true

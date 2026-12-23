@@ -8,6 +8,7 @@ resampling and codecs, document extraction, later video. Models live in
 |---|---|
 | `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, file decoding (feature `decode`) |
 | `hmmly-random` | random source interface (no generator) |
+| `hmmly-corpus` | training corpus: sources, held-out split, batches, statistics |
 | `hmmly-instruct` | instruction format for training and prompting, examples from text |
 | `hmmly-text` | HTML stripping, Gutenberg licence cut, whitespace cleanup, screenplay line detection, source classification, checks of generated text |
 | `hmmly-tokenizer` | BPE and unigram tokenizers |
