@@ -154,7 +154,6 @@ fn every_source_contributes_to_the_held_out_stream() {
     let mut rng = TestRandom::new(4);
     for _ in 0..20 {
         assert!(c.sample_batch(2, 32, &mut rng).is_some());
-        assert!(c.sample_validation_batch(2, 32, &mut rng).is_some());
     }
 }
 
@@ -663,14 +662,9 @@ fn huge_requests_and_bad_draws_do_not_panic() {
     c.upsert("a", &"word ".repeat(400), false).unwrap();
     c.upsert("b", &"word ".repeat(400), false).unwrap();
     assert!(c.sample_batch(3, 16, &mut Wild).is_some());
-    assert!(c.sample_validation_batch(3, 16, &mut Wild).is_some());
     c.set_weight("a", 2.0);
     assert!(c.sample_batch(3, 16, &mut Wild).is_some());
     assert!(c.sample_batch(1, usize::MAX, &mut Wild).is_none());
     assert!(c.validation_batch(1, usize::MAX).is_none());
-    assert!(
-        c.sample_validation_batch(1, usize::MAX, &mut Wild)
-            .is_none()
-    );
     assert!(!c.can_validate(usize::MAX));
 }

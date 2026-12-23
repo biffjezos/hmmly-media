@@ -155,33 +155,6 @@ impl Corpus {
         fixed_windows(&self.flat_cache, &self.spans, count, context_len)
     }
 
-    /// Windows at random places of the held-out stream.
-    pub fn sample_validation_batch(
-        &mut self,
-        batch_size: usize,
-        context_len: usize,
-        random: &mut dyn RandomSource,
-    ) -> Option<Batch> {
-        if context_len == 0 || batch_size == 0 || !self.can_validate(context_len) {
-            return None;
-        }
-        let starts = self.val_cache.len() - context_len;
-        let mut inputs = Vec::new();
-        let mut targets = Vec::new();
-        for _ in 0..batch_size {
-            let start = below(random, starts);
-            let window = &self.val_cache[start..=start + context_len];
-            inputs.extend_from_slice(&window[..context_len]);
-            targets.extend_from_slice(&window[1..]);
-        }
-        Some(Batch {
-            inputs,
-            targets,
-            batch_size,
-            context_len,
-        })
-    }
-
     /// Source id to `(start in the training stream, window count)`.
     fn usable_sources(&self, context_len: usize) -> HashMap<String, (usize, usize)> {
         self.order
