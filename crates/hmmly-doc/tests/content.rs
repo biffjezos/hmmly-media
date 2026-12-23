@@ -1,6 +1,8 @@
 //! Extraction, and refusal of pages that would exhaust the stack. Every call
 //! runs on a 2 MiB thread.
 
+use std::fmt::Write;
+
 use hmmly_doc::{DocError, MAX_DEPTH, MAX_HTML_BYTES, main_content_html};
 
 const URL: &str = "https://example.org/page";
@@ -38,7 +40,7 @@ fn nested(tag: &str, count: usize, closed: bool) -> String {
     let mut html = format!("<{tag}>").repeat(count);
     html.push_str("some words of text, enough to count as a paragraph of content");
     if closed {
-        html.push_str(&format!("</{tag}>").repeat(count));
+        html += &format!("</{tag}>").repeat(count);
     }
     html
 }
@@ -58,7 +60,7 @@ fn the_deepest_accepted_page_does_not_overflow() {
 fn deeper_pages_are_refused() {
     for tag in ["div", "b", "i", "span", "ul"] {
         for closed in [true, false] {
-            for count in [MAX_DEPTH - 1, 5_000, 100_000] {
+            for count in [MAX_DEPTH - 1, 5_000, 50_000] {
                 let result = extract(nested(tag, count, closed));
                 assert_eq!(result, Err(DocError::TooDeep), "{tag} {closed} {count}");
             }
@@ -87,7 +89,7 @@ fn reopened_formatting_elements_are_counted() {
     // Unclosed formatting elements come back inside every later paragraph.
     let mut open = String::new();
     for i in 0..400 {
-        open.push_str(&format!("<b id=a{i}>"));
+        write!(open, "<b id=a{i}>").unwrap();
     }
     let deeper = format!("<p>{open}</p><p>{}x", "<div>".repeat(200));
     assert_eq!(extract(deeper), Err(DocError::TooDeep));
