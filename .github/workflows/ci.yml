@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install 1.91.0 --profile minimal
-      - run: cargo +1.91.0 check --workspace --locked --all-targets
+      - run: cargo +1.91.0 check --workspace --locked --all-targets --all-features
   deny:
     runs-on: ubuntu-latest
     steps:
