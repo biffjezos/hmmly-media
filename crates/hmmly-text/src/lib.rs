@@ -2,6 +2,7 @@
 //! a URL) into clean text.
 
 mod html;
+pub mod screenplay;
 
 use hmmly_tokenizer::{Encoding, Tokenizer, TokenizerError};
 pub use html::strip_html;
