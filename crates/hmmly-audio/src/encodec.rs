@@ -76,8 +76,13 @@ impl Framer {
         self.pending[0].extend_from_slice(left);
         self.pending[1].extend_from_slice(right);
         let mut frames = Vec::new();
-        while self.pending[0].len() >= SEGMENT {
-            frames.push(self.take(SEGMENT));
+        let mut start = 0;
+        while self.pending[0].len() - start >= SEGMENT {
+            frames.push(self.frame(start, SEGMENT));
+            start += STRIDE;
+        }
+        for channel in &mut self.pending {
+            channel.drain(..start);
         }
         Ok(frames)
     }
@@ -87,17 +92,21 @@ impl Framer {
     #[must_use]
     pub fn finish(mut self) -> Vec<Frame> {
         let mut frames = Vec::new();
-        while !self.pending[0].is_empty() {
-            let length = self.pending[0].len().min(SEGMENT);
-            frames.push(self.take(length));
+        let length = self.pending[0].len();
+        for start in (0..length).step_by(STRIDE) {
+            frames.push(self.frame(start, SEGMENT.min(length - start)));
         }
         frames
     }
 
-    /// The frame of `length` samples at `offset`, then advance by one stride.
-    fn take(&mut self, length: usize) -> Frame {
-        let mut channels: Vec<Vec<f32>> =
-            self.pending.iter().map(|c| c[..length].to_vec()).collect();
+    /// The frame of `length` samples from `start` in the pending input, which is
+    /// at `self.offset` in the signal. Moves `self.offset` on by one stride.
+    fn frame(&mut self, start: usize, length: usize) -> Frame {
+        let mut channels: Vec<Vec<f32>> = self
+            .pending
+            .iter()
+            .map(|c| c[start..start + length].to_vec())
+            .collect();
         let scale = loudness(&channels[0], &channels[1]);
         for sample in channels.iter_mut().flatten() {
             *sample /= scale;
@@ -107,10 +116,6 @@ impl Framer {
             scale,
             samples: Planar::from_valid(channels),
         };
-        let step = STRIDE.min(self.pending[0].len());
-        for channel in &mut self.pending {
-            channel.drain(..step);
-        }
         self.offset += STRIDE;
         frame
     }
@@ -175,6 +180,10 @@ pub fn overlap_add(frames: &[Frame]) -> Result<Planar, AudioError> {
         }
     }
     let total = frames.last().map_or(0, |f| f.offset + f.samples.frames());
+    // A short last frame must not end before an earlier one.
+    if frames.iter().any(|f| f.offset + f.samples.frames() > total) {
+        return Err(AudioError::Frames);
+    }
     // Triangle over the first frame's length, never zero at its ends.
     let span = to_f32(width + 1);
     let weights: Vec<f32> = (0..width)
@@ -330,6 +339,15 @@ mod tests {
             }]),
             Err(AudioError::NonFinite)
         );
+        let full = Frame {
+            samples: signal(SEGMENT),
+            ..frame(0)
+        };
+        let stub = Frame {
+            samples: signal(1),
+            ..frame(STRIDE)
+        };
+        assert_eq!(overlap_add(&[full, stub]), Err(AudioError::Frames));
         assert_eq!(overlap_add(&[]).unwrap().frames(), 0);
     }
 }
