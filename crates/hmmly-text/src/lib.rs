@@ -3,6 +3,7 @@
 
 mod html;
 pub mod screenplay;
+pub mod source_kind;
 
 use hmmly_tokenizer::{Encoding, Tokenizer, TokenizerError};
 pub use html::strip_html;
