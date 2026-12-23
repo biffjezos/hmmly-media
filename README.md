@@ -7,6 +7,8 @@ resampling and codecs, document extraction, later video. Models live in
 | Crate | Status |
 |---|---|
 | `hmmly-audio` | empty skeleton |
+| `hmmly-random` | random source interface (no generator) |
+| `hmmly-tokenizer` | BPE and unigram tokenizers |
 
 No license has been chosen yet. The crates are not published to a registry.
 
