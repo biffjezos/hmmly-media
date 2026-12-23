@@ -8,7 +8,7 @@ resampling and codecs, document extraction, later video. Models live in
 |---|---|
 | `hmmly-audio` | empty skeleton |
 | `hmmly-random` | random source interface (no generator) |
-| `hmmly-text` | HTML stripping, Gutenberg licence cut, whitespace cleanup, screenplay line detection |
+| `hmmly-text` | HTML stripping, Gutenberg licence cut, whitespace cleanup, screenplay line detection, source classification |
 | `hmmly-tokenizer` | BPE and unigram tokenizers |
 
 No license has been chosen yet. The crates are not published to a registry.
