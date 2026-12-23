@@ -11,6 +11,20 @@ version = 2
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib", "ISC"]
 confidence-threshold = 0.9
 private = { ignore = true }
+# symphonia (MPL-2.0) is accepted for now, for its crates only (owner decision);
+# it reads audio files behind hmmly-audio's `decode` feature.
+exceptions = [
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-mp3", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-pcm", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-vorbis", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
