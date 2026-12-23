@@ -1,9 +1,10 @@
 //! Audio preparation shared by `HMMly` projects: streaming resampling and
-//! mono-to-stereo remixing of `f32` PCM.
+//! mono-to-stereo remixing and `EnCodec` framing of `f32` PCM.
 //!
 //! Layouts are explicit: samples go in **interleaved**
 //! ([`Resampler::push_interleaved`]) and come out **planar** ([`Planar`]).
 
+pub mod encodec;
 mod error;
 mod filter;
 mod planar;

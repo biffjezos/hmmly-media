@@ -6,7 +6,7 @@ resampling and codecs, document extraction, later video. Models live in
 
 | Crate | Status |
 |---|---|
-| `hmmly-audio` | streaming resampling, mono to stereo |
+| `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing |
 | `hmmly-random` | random source interface (no generator) |
 | `hmmly-text` | HTML stripping, Gutenberg licence cut, whitespace cleanup, screenplay line detection, source classification |
 | `hmmly-tokenizer` | BPE and unigram tokenizers |

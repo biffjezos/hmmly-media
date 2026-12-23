@@ -15,6 +15,8 @@ pub enum AudioError {
     NonFinite,
     /// More than [`MAX_DURATION_SECONDS`] of input.
     TooLong,
+    /// Frames that do not form one framed signal.
+    Frames,
 }
 
 impl fmt::Display for AudioError {
@@ -27,7 +29,8 @@ impl fmt::Display for AudioError {
             Self::Channels(count) => {
                 write!(f, "{count} channels; 1 to {MAX_CHANNELS} are supported")
             }
-            Self::PartialFrame => write!(f, "the chunk ends inside a frame"),
+            Self::PartialFrame => write!(f, "the channels do not end together"),
+            Self::Frames => write!(f, "the frames do not form one signal"),
             Self::NonFinite => write!(f, "a sample is infinite or not a number"),
             Self::TooLong => write!(f, "audio is longer than {MAX_DURATION_SECONDS} seconds"),
         }
