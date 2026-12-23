@@ -104,7 +104,9 @@ name = "hmmly-doc"
 version = "0.1.0"
 dependencies = [
  "html5ever",
+ "markup5ever_rcdom",
  "readability",
+ "url",
 ]
 
 [[package]]

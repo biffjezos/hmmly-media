@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 html5ever.workspace = true
+markup5ever_rcdom.workspace = true
 readability.workspace = true
+url.workspace = true
 
 [lints]
 workspace = true

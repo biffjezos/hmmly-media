@@ -1,1 +1,129 @@
-//! The main content of documents. No functions yet: the nesting limit is under review.
+//! The main content of documents.
+//!
+//! The input is untrusted. The extraction library walks the page's tree
+//! recursively, and a stack overflow aborts the process, so a page is first
+//! parsed on its own and refused when its tree is too deep or too large.
+
+use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use html5ever::tendril::TendrilSink;
+use html5ever::{ParseOpts, parse_document};
+use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use url::Url;
+
+/// Largest page accepted, in bytes. The parser needs quadratic time for a tag
+/// with very many attributes; at this size the worst page takes minutes, so run
+/// untrusted pages off any thread that must stay responsive.
+pub const MAX_HTML_BYTES: usize = 1024 * 1024;
+/// Most elements nested inside one another.
+pub const MAX_DEPTH: usize = 512;
+/// Most nodes in a page's tree.
+pub const MAX_NODES: usize = 100_000;
+
+/// Bytes parsed between two checks of the tree.
+const CHUNK: usize = 4096;
+
+/// Why a page gave no content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocError {
+    /// More than [`MAX_HTML_BYTES`].
+    TooLarge,
+    /// Nested deeper than [`MAX_DEPTH`].
+    TooDeep,
+    /// More than [`MAX_NODES`] nodes.
+    TooManyNodes,
+    /// The page's address is not a URL.
+    BadUrl,
+    /// No main content was found.
+    NoContent,
+    /// The page could not be processed.
+    Failed,
+}
+
+impl fmt::Display for DocError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => "the page is too large",
+            Self::TooDeep => "the page is nested too deeply",
+            Self::TooManyNodes => "the page has too many elements",
+            Self::BadUrl => "the page address is not a URL",
+            Self::NoContent => "no main content found",
+            Self::Failed => "the page could not be processed",
+        })
+    }
+}
+
+impl std::error::Error for DocError {}
+
+/// Refuse a tree that is too deep or too large. Does not recurse.
+fn check_tree(document: &Handle) -> Result<(), DocError> {
+    let mut pending = vec![(document.clone(), 0_usize)];
+    let mut nodes = 0_usize;
+    while let Some((node, parent_depth)) = pending.pop() {
+        nodes += 1;
+        if nodes > MAX_NODES {
+            return Err(DocError::TooManyNodes);
+        }
+        let mut depth = parent_depth;
+        if let NodeData::Element {
+            template_contents, ..
+        } = &node.data
+        {
+            depth += 1;
+            if depth > MAX_DEPTH {
+                return Err(DocError::TooDeep);
+            }
+            if let Some(contents) = template_contents.borrow().as_ref() {
+                pending.push((contents.clone(), depth));
+            }
+        }
+        for child in node.children.borrow().iter() {
+            pending.push((child.clone(), depth));
+        }
+    }
+    Ok(())
+}
+
+/// Parse `html` as the extraction library will, checking the tree as it grows.
+fn check_page(html: &str) -> Result<(), DocError> {
+    let mut parser = parse_document(RcDom::default(), ParseOpts::default());
+    let mut rest = html;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(CHUNK);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        let (chunk, tail) = rest.split_at(end);
+        parser.process(chunk.into());
+        check_tree(&parser.tokenizer.sink.sink.document)?;
+        rest = tail;
+    }
+    check_tree(&parser.finish().document)
+}
+
+/// The main content of a web page as HTML, without navigation, sidebars,
+/// footers and the like. `url` is the address the page came from; relative
+/// links are resolved against it.
+///
+/// # Errors
+///
+/// See [`DocError`].
+pub fn main_content_html(html: &str, url: &str) -> Result<String, DocError> {
+    if html.len() > MAX_HTML_BYTES {
+        return Err(DocError::TooLarge);
+    }
+    let url = Url::parse(url).map_err(|_| DocError::BadUrl)?;
+    // The parser drops this mark at the start of a chunk; without it, how the
+    // text is cut cannot change the tree.
+    let html = html.replace('\u{feff}', "");
+    let product = catch_unwind(AssertUnwindSafe(|| {
+        check_page(&html)?;
+        readability::extractor::extract(&mut html.as_bytes(), &url).map_err(|_| DocError::Failed)
+    }))
+    .map_err(|_| DocError::Failed)??;
+    if product.text.trim().is_empty() {
+        return Err(DocError::NoContent);
+    }
+    Ok(product.content)
+}
