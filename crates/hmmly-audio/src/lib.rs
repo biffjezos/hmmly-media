@@ -1,9 +1,11 @@
 //! Audio preparation shared by `HMMly` projects: streaming resampling and
-//! mono-to-stereo remixing and `EnCodec` framing of `f32` PCM, and WAV output.
+//! mono-to-stereo remixing and `EnCodec` framing of `f32` PCM, and WAV output. The `decode` feature reads audio files.
 //!
 //! Layouts are explicit: samples go in **interleaved**
 //! ([`Resampler::push_interleaved`]) and come out **planar** ([`Planar`]).
 
+#[cfg(feature = "decode")]
+pub mod decode;
 pub mod encodec;
 mod error;
 mod filter;

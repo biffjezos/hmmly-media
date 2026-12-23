@@ -1,0 +1,83 @@
+//! Decoding real files, whole, cut short and damaged.
+#![cfg(feature = "decode")]
+
+use hmmly_audio::decode::{DecodeError, Decoder};
+
+const FILES: [(&str, &[u8]); 4] = [
+    ("wav", include_bytes!("data/tone.wav")),
+    ("flac", include_bytes!("data/tone.flac")),
+    ("mp3", include_bytes!("data/tone.mp3")),
+    ("ogg", include_bytes!("data/tone.ogg")),
+];
+
+/// Damaged copies tried per format.
+const ROUNDS: usize = 2_000;
+
+/// 0.2 s of audio at 44.1 kHz.
+const FRAMES: usize = 8_820;
+
+fn decode(bytes: Vec<u8>) -> Result<Vec<f32>, DecodeError> {
+    let mut decoder = Decoder::from_bytes(bytes)?;
+    assert!((1..=2).contains(&decoder.channels()));
+    let mut all = Vec::new();
+    while let Some(chunk) = decoder.next_chunk()? {
+        all.extend(chunk);
+    }
+    Ok(all)
+}
+
+#[test]
+fn every_format_decodes_to_the_whole_tone() {
+    for (name, bytes) in FILES {
+        let samples = decode(bytes.to_vec()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(samples.len(), FRAMES * 2, "{name}");
+        let peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        assert!((0.05..0.2).contains(&peak), "{name}: peak {peak}");
+    }
+}
+
+#[test]
+fn a_file_cut_in_half_is_an_error() {
+    for (name, bytes) in FILES {
+        let cut = bytes[..bytes.len() / 2].to_vec();
+        assert!(decode(cut).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn damaged_bytes_never_panic() {
+    let mut state = 0x2545_f491_u32;
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        usize::try_from(state).unwrap() % below
+    };
+    for (_, bytes) in FILES {
+        for round in 0..ROUNDS {
+            let mut damaged = bytes.to_vec();
+            // Half the rounds hit the headers.
+            let span = if round % 2 == 0 { 128 } else { damaged.len() };
+            for _ in 0..=next(8) {
+                let at = next(span.min(damaged.len()));
+                damaged[at] = u8::try_from(next(256)).unwrap();
+            }
+            let _ = decode(damaged);
+        }
+    }
+}
+
+#[test]
+fn other_content_is_unsupported() {
+    for bytes in [Vec::new(), b"not audio at all".repeat(100)] {
+        assert!(matches!(decode(bytes), Err(DecodeError::Unsupported)));
+    }
+}
+
+#[test]
+fn a_missing_file_is_an_io_error() {
+    assert!(matches!(
+        Decoder::open("no/such/file.wav"),
+        Err(DecodeError::Io(_))
+    ));
+}

@@ -8,3 +8,10 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Reading WAV, FLAC, MP3 and Ogg Vorbis files. Pulls in MPL-2.0 `symphonia`.
+decode = ["dep:symphonia"]
+
+[dependencies]
+symphonia = { workspace = true, optional = true }
