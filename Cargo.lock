@@ -11,6 +11,13 @@ name = "hmmly-random"
 version = "0.1.0"
 
 [[package]]
+name = "hmmly-text"
+version = "0.1.0"
+dependencies = [
+ "hmmly-tokenizer",
+]
+
+[[package]]
 name = "hmmly-tokenizer"
 version = "0.1.0"
 dependencies = [
