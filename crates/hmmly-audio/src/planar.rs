@@ -1,4 +1,4 @@
-use crate::AudioError;
+use crate::{AudioError, MAX_CHANNELS};
 
 /// Planar `f32` audio: one equally long buffer per channel, one or two
 /// channels.
@@ -8,6 +8,30 @@ pub struct Planar {
 }
 
 impl Planar {
+    /// Audio from one or two equally long buffers of finite samples.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Channels`], [`AudioError::PartialFrame`] if the lengths
+    /// differ, or [`AudioError::NonFinite`].
+    pub fn from_channels(channels: Vec<Vec<f32>>) -> Result<Self, AudioError> {
+        if !(1..=MAX_CHANNELS).contains(&channels.len()) {
+            return Err(AudioError::Channels(channels.len()));
+        }
+        if channels.iter().any(|c| c.len() != channels[0].len()) {
+            return Err(AudioError::PartialFrame);
+        }
+        if !channels.iter().flatten().all(|s| s.is_finite()) {
+            return Err(AudioError::NonFinite);
+        }
+        Ok(Self { channels })
+    }
+
+    /// For buffers the crate itself built to the same rules.
+    pub(crate) fn from_valid(channels: Vec<Vec<f32>>) -> Self {
+        Self { channels }
+    }
+
     pub(crate) fn empty(channels: usize) -> Self {
         Self {
             channels: vec![Vec::new(); channels],

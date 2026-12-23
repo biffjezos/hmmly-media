@@ -8,7 +8,8 @@ use crate::{
 /// Input frames taken in before output is produced, to bound the buffer.
 const BLOCK_FRAMES: usize = 4096;
 
-/// Streaming band-limited resampler for one stream.
+/// Streaming band-limited resampler for one stream. Push long audio in chunks:
+/// each call returns all output it completes, up to 24 times the input.
 ///
 /// The result does not depend on how the input is cut into chunks. Equal rates
 /// copy the samples unchanged. The first and last samples are repeated past the
