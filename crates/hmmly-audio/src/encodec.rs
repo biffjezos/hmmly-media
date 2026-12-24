@@ -184,36 +184,161 @@ pub fn overlap_add(frames: &[Frame]) -> Result<Planar, AudioError> {
     if frames.iter().any(|f| f.offset + f.samples.frames() > total) {
         return Err(AudioError::Frames);
     }
-    // Triangle over the first frame's length, never zero at its ends.
-    let span = to_f32(width + 1);
-    let weights: Vec<f32> = (0..width)
-        .map(|i| 0.5 - (to_f32(i + 1) / span - 0.5).abs())
-        .collect();
-    let mut out = vec![vec![0.0_f32; total]; 2];
-    let mut sum = vec![0.0_f32; total];
-    for frame in frames {
-        for (channel, target) in out.iter_mut().enumerate() {
-            let samples = frame.samples.channel(channel).unwrap_or_default();
-            for ((o, &s), &w) in target[frame.offset..].iter_mut().zip(samples).zip(&weights) {
-                *o += w * s * frame.scale;
+    let mut blender = Blender::new(width);
+    let mut out = [Vec::with_capacity(total), Vec::with_capacity(total)];
+    for (index, frame) in frames.iter().enumerate() {
+        blender.add(&frame.samples, frame.scale);
+        // Nothing before the next frame's start can change any more.
+        let done = if index + 1 == frames.len() {
+            usize::MAX
+        } else {
+            STRIDE
+        };
+        for (all, part) in out.iter_mut().zip(blender.take(done)?) {
+            all.extend(part);
+        }
+    }
+    Ok(Planar::from_valid(out.into()))
+}
+
+/// The weighted sum of overlapping frames, from the start of the next output.
+#[derive(Debug)]
+struct Blender {
+    weights: Vec<f32>,
+    out: [Vec<f32>; 2],
+    sum: Vec<f32>,
+}
+
+impl Blender {
+    /// For frames of at most `width` samples, `width` being the first one's.
+    fn new(width: usize) -> Self {
+        // Triangle over the first frame's length, never zero at its ends.
+        let span = to_f32(width + 1);
+        Self {
+            weights: (0..width)
+                .map(|i| 0.5 - (to_f32(i + 1) / span - 0.5).abs())
+                .collect(),
+            out: [Vec::new(), Vec::new()],
+            sum: Vec::new(),
+        }
+    }
+
+    /// Add a stereo frame that starts where the pending output starts.
+    fn add(&mut self, samples: &Planar, scale: f32) {
+        let length = self.sum.len().max(samples.frames());
+        self.sum.resize(length, 0.0);
+        for (channel, target) in self.out.iter_mut().enumerate() {
+            target.resize(length, 0.0);
+            let source = samples.channel(channel).unwrap_or_default();
+            for ((o, &s), &w) in target.iter_mut().zip(source).zip(&self.weights) {
+                *o += w * s * scale;
             }
         }
-        for (total, &w) in sum[frame.offset..][..frame.samples.frames()]
-            .iter_mut()
-            .zip(&weights)
-        {
+        for (total, &w) in self.sum[..samples.frames()].iter_mut().zip(&self.weights) {
             *total += w;
         }
     }
-    for channel in &mut out {
-        for (sample, &weight) in channel.iter_mut().zip(&sum) {
-            *sample /= weight;
-            if !sample.is_finite() {
+
+    /// Remove and return up to `count` finished samples of each channel.
+    fn take(&mut self, count: usize) -> Result<[Vec<f32>; 2], AudioError> {
+        let count = count.min(self.sum.len());
+        let weights: Vec<f32> = self.sum.drain(..count).collect();
+        let mut taken = [Vec::new(), Vec::new()];
+        for (channel, target) in self.out.iter_mut().zip(&mut taken) {
+            target.extend(channel.drain(..count).zip(&weights).map(|(s, &w)| s / w));
+            if !target.iter().all(|s| s.is_finite()) {
                 return Err(AudioError::NonFinite);
             }
         }
+        Ok(taken)
     }
-    Ok(Planar::from_valid(out))
+}
+
+/// [`overlap_add`] for decoded segments that arrive one at a time, all with one
+/// scale: [`STRIDE`] samples apart and [`SEGMENT`] long, except that the last
+/// may be shorter.
+#[derive(Debug)]
+pub struct Joiner {
+    scale: f32,
+    /// Made for the first segment's length.
+    blender: Option<Blender>,
+    segments: usize,
+    /// A shorter segment has been pushed.
+    ended: bool,
+}
+
+impl Joiner {
+    /// A joiner that multiplies every segment by `scale`.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::NonFinite`] unless `scale` is finite.
+    pub fn new(scale: f32) -> Result<Self, AudioError> {
+        if !scale.is_finite() {
+            return Err(AudioError::NonFinite);
+        }
+        Ok(Self {
+            scale,
+            blender: None,
+            segments: 0,
+            ended: false,
+        })
+    }
+
+    /// Take the next decoded stereo segment and return the samples that no
+    /// later segment changes: [`STRIDE`] of them, or a shorter last segment's
+    /// up to that many. A rejected segment leaves the joiner unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::Channels`] unless the segment is stereo;
+    /// [`AudioError::Frames`] if it is empty or longer than [`SEGMENT`],
+    /// follows a shorter one, or ends before the segment before it;
+    /// [`AudioError::TooLong`] or [`AudioError::NonFinite`].
+    pub fn push(&mut self, segment: &Planar) -> Result<Planar, AudioError> {
+        if segment.channel_count() != 2 {
+            return Err(AudioError::Channels(segment.channel_count()));
+        }
+        let length = segment.frames();
+        let shortest = if self.segments == 0 {
+            1
+        } else {
+            SEGMENT - STRIDE
+        };
+        if self.ended || length < shortest || length > SEGMENT {
+            return Err(AudioError::Frames);
+        }
+        if self.segments >= Framer::new().max_samples.div_ceil(STRIDE) {
+            return Err(AudioError::TooLong);
+        }
+        let scale = self.scale;
+        let finite = |c| {
+            let channel = segment.channel(c).unwrap_or_default();
+            channel.iter().all(|s| (s * scale).is_finite())
+        };
+        if !(0..2).all(finite) {
+            return Err(AudioError::NonFinite);
+        }
+        let blender = self.blender.get_or_insert_with(|| Blender::new(length));
+        blender.add(segment, scale);
+        let done = blender.take(STRIDE)?;
+        self.segments += 1;
+        self.ended = length < SEGMENT;
+        Ok(Planar::from_valid(done.into()))
+    }
+
+    /// End the stream and return the rest.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::NonFinite`].
+    pub fn finish(self) -> Result<Planar, AudioError> {
+        let rest = match self.blender {
+            Some(mut blender) => blender.take(usize::MAX)?,
+            None => [Vec::new(), Vec::new()],
+        };
+        Ok(Planar::from_valid(rest.into()))
+    }
 }
 
 fn to_f32(value: usize) -> f32 {
@@ -349,5 +474,75 @@ mod tests {
         };
         assert_eq!(overlap_add(&[full, stub]), Err(AudioError::Frames));
         assert_eq!(overlap_add(&[]).unwrap().frames(), 0);
+    }
+
+    fn segment(length: usize, seed: usize) -> Planar {
+        let channel = |step: usize| {
+            (0..length)
+                .map(|i| to_f32((i * step + seed) % 199) / 100.0 - 1.0)
+                .collect()
+        };
+        Planar::from_channels(vec![channel(3), channel(7)]).unwrap()
+    }
+
+    #[test]
+    fn joined_pieces_equal_overlap_add() {
+        let cases: [&[usize]; 6] = [
+            &[1],
+            &[500],
+            &[SEGMENT],
+            &[SEGMENT, SEGMENT, SEGMENT],
+            &[SEGMENT, SEGMENT, SEGMENT - STRIDE],
+            &[SEGMENT, SEGMENT, STRIDE + 7],
+        ];
+        for lengths in cases {
+            let frames: Vec<Frame> = lengths
+                .iter()
+                .enumerate()
+                .map(|(i, &length)| Frame {
+                    offset: i * STRIDE,
+                    scale: 0.7,
+                    samples: segment(length, i),
+                })
+                .collect();
+            let whole = overlap_add(&frames).unwrap();
+            let mut joiner = Joiner::new(0.7).unwrap();
+            let mut parts = [Vec::new(), Vec::new()];
+            let mut append = |part: Planar| {
+                for (c, all) in parts.iter_mut().enumerate() {
+                    all.extend_from_slice(part.channel(c).unwrap());
+                }
+            };
+            for (i, frame) in frames.iter().enumerate() {
+                let done = joiner.push(&frame.samples).unwrap();
+                assert_eq!(done.frames(), lengths[i].min(STRIDE), "{lengths:?}");
+                append(done);
+            }
+            append(joiner.finish().unwrap());
+            assert_eq!(Planar::from_channels(parts.into()).unwrap(), whole);
+        }
+    }
+
+    #[test]
+    fn the_joiner_refuses_bad_segments_and_stays_usable() {
+        assert!(matches!(
+            Joiner::new(f32::INFINITY),
+            Err(AudioError::NonFinite)
+        ));
+        let mut joiner = Joiner::new(f32::MAX).unwrap();
+        let loud = Planar::from_channels(vec![vec![2.0; 8]; 2]).unwrap();
+        assert_eq!(joiner.push(&loud), Err(AudioError::NonFinite));
+        let mut joiner = Joiner::new(1.0).unwrap();
+        let mono = Planar::from_channels(vec![vec![0.0]]).unwrap();
+        assert_eq!(joiner.push(&mono), Err(AudioError::Channels(1)));
+        for length in [0, SEGMENT + 1] {
+            assert_eq!(joiner.push(&segment(length, 0)), Err(AudioError::Frames));
+        }
+        joiner.push(&segment(SEGMENT, 0)).unwrap();
+        let stub = segment(SEGMENT - STRIDE - 1, 0);
+        assert_eq!(joiner.push(&stub), Err(AudioError::Frames));
+        joiner.push(&segment(STRIDE, 0)).unwrap();
+        assert_eq!(joiner.push(&segment(SEGMENT, 0)), Err(AudioError::Frames));
+        assert_eq!(Joiner::new(1.0).unwrap().finish().unwrap().frames(), 0);
     }
 }
