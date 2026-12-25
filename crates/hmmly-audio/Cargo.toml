@@ -12,6 +12,9 @@ workspace = true
 [features]
 # Reading WAV, FLAC, MP3 and Ogg Vorbis files. Pulls in MPL-2.0 `symphonia`.
 decode = ["dep:symphonia"]
+# Magnitude spectra of a signal. Pulls in `rustfft`.
+spectrogram = ["dep:rustfft"]
 
 [dependencies]
+rustfft = { workspace = true, optional = true }
 symphonia = { workspace = true, optional = true }

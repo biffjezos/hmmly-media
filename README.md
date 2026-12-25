@@ -6,7 +6,7 @@ resampling and codecs, document extraction, later video. Models live in
 
 | Crate | Status |
 |---|---|
-| `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, file decoding (feature `decode`) |
+| `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, file decoding (feature `decode`), EnCodec input conversion, spectrograms |
 | `hmmly-random` | random source interface (no generator) |
 | `hmmly-corpus` | training corpus: sources, held-out split, batches, statistics |
 | `hmmly-doc` | the main content of a web page |

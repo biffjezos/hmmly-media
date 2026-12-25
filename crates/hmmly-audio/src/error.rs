@@ -17,6 +17,8 @@ pub enum AudioError {
     TooLong,
     /// Frames that do not form one framed signal.
     Frames,
+    /// Analysis parameters outside their limits.
+    Parameters,
 }
 
 impl fmt::Display for AudioError {
@@ -31,6 +33,7 @@ impl fmt::Display for AudioError {
             }
             Self::PartialFrame => write!(f, "the channels do not end together"),
             Self::Frames => write!(f, "the frames do not form one signal"),
+            Self::Parameters => write!(f, "a parameter is outside its limits"),
             Self::NonFinite => write!(f, "a sample is infinite or not a number"),
             Self::TooLong => write!(f, "audio is longer than {MAX_DURATION_SECONDS} seconds"),
         }
