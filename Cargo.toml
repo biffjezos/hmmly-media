@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hmmly-audio", "crates/hmmly-codec-tokens", "crates/hmmly-corpus", "crates/hmmly-dataset", "crates/hmmly-doc", "crates/hmmly-instruct", "crates/hmmly-random", "crates/hmmly-text", "crates/hmmly-tokenizer"]
+members = ["crates/hmmly-audio", "crates/hmmly-codec-tokens", "crates/hmmly-corpus", "crates/hmmly-dataset", "crates/hmmly-doc", "crates/hmmly-docfile", "crates/hmmly-instruct", "crates/hmmly-random", "crates/hmmly-text", "crates/hmmly-tokenizer"]
 
 [workspace.package]
 version = "0.1.0"
