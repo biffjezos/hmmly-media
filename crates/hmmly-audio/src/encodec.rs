@@ -1,7 +1,7 @@
 //! Framing for the `EnCodec` 48 kHz model: one-second stereo segments with 1%
 //! overlap, each divided by its loudness.
 
-use crate::{AudioError, MAX_DURATION_SECONDS, Planar};
+use crate::{AudioError, MAX_DURATION_SECONDS, Planar, Resampler};
 
 /// Sample rate of the model, in Hz.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -19,6 +19,46 @@ pub struct Frame {
     pub scale: f32,
     /// Two channels of at most [`SEGMENT`] samples.
     pub samples: Planar,
+}
+
+/// Turns a mono or stereo stream of any accepted rate into the model's input:
+/// stereo at [`SAMPLE_RATE`]. The result does not depend on how the input is cut
+/// into pieces.
+#[derive(Debug)]
+pub struct InputConverter {
+    resampler: Resampler,
+}
+
+impl InputConverter {
+    /// A converter for `channels` interleaved channels at `source_rate` Hz.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioError::SampleRate`] or [`AudioError::Channels`].
+    pub fn new(source_rate: u32, channels: usize) -> Result<Self, AudioError> {
+        Ok(Self {
+            resampler: Resampler::new(source_rate, SAMPLE_RATE, channels)?,
+        })
+    }
+
+    /// Take the next piece of interleaved audio and return the output that is
+    /// ready. A rejected piece leaves the converter unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Resampler::push_interleaved`].
+    pub fn push_interleaved(&mut self, samples: &[f32]) -> Result<Planar, AudioError> {
+        self.resampler.push_interleaved(samples)?.into_stereo()
+    }
+
+    /// End the stream and return the remaining output.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Planar::into_stereo`].
+    pub fn finish(self) -> Result<Planar, AudioError> {
+        self.resampler.finish().into_stereo()
+    }
 }
 
 /// Cuts a stereo 48 kHz stream into normalised frames. The result does not
@@ -544,5 +584,49 @@ mod tests {
         joiner.push(&segment(STRIDE, 0)).unwrap();
         assert_eq!(joiner.push(&segment(SEGMENT, 0)), Err(AudioError::Frames));
         assert_eq!(Joiner::new(1.0).unwrap().finish().unwrap().frames(), 0);
+    }
+
+    #[test]
+    fn converted_input_does_not_depend_on_the_pieces() {
+        for (rate, channels) in [(44_100, 1), (44_100, 2), (48_000, 1), (16_000, 2)] {
+            let input: Vec<f32> = (0..20_000 * channels)
+                .map(|i| to_f32(i % 137) / 150.0 - 0.4)
+                .collect();
+            // What the app did: the resampler in blocks of 4096 frames, then
+            // stereo.
+            let mut resampler = Resampler::new(rate, SAMPLE_RATE, channels).unwrap();
+            let mut expected: Vec<Planar> = input
+                .chunks(4096 * channels)
+                .map(|c| {
+                    resampler
+                        .push_interleaved(c)
+                        .unwrap()
+                        .into_stereo()
+                        .unwrap()
+                })
+                .collect();
+            expected.push(resampler.finish().into_stereo().unwrap());
+            for piece in [1, 333, 20_000] {
+                let mut converter = InputConverter::new(rate, channels).unwrap();
+                let mut got: Vec<Planar> = input
+                    .chunks(piece * channels)
+                    .map(|c| converter.push_interleaved(c).unwrap())
+                    .collect();
+                got.push(converter.finish().unwrap());
+                for channel in 0..2 {
+                    let all = |parts: &[Planar]| -> Vec<f32> {
+                        parts
+                            .iter()
+                            .flat_map(|p| p.channel(channel).unwrap().to_vec())
+                            .collect()
+                    };
+                    assert_eq!(all(&got), all(&expected), "{rate} {channels} {piece}");
+                }
+            }
+        }
+        assert!(matches!(
+            InputConverter::new(4_000, 1),
+            Err(AudioError::SampleRate(4_000))
+        ));
     }
 }
