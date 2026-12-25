@@ -172,6 +172,7 @@ dependencies = [
  "html5ever",
  "markup5ever_rcdom",
  "readability",
+ "serde_json",
  "url",
 ]
 
