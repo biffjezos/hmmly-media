@@ -12,6 +12,8 @@ use html5ever::{ParseOpts, parse_document};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use url::Url;
 
+#[cfg(feature = "pdf")]
+pub mod pdf;
 pub mod plain;
 mod text;
 

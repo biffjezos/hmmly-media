@@ -27,6 +27,7 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build -p hmmly-audio --features spectrogram --target wasm32-unknown-unknown --locked
+      - run: cargo build -p hmmly-doc --features pdf --target wasm32-unknown-unknown --locked
   msrv:
     runs-on: ubuntu-latest
     steps:
