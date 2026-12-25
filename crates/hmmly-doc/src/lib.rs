@@ -1,4 +1,4 @@
-//! The main content of documents.
+//! The main content of documents, and [`plain`] training text.
 //!
 //! The input is untrusted. The extraction library walks the page's tree
 //! recursively, and a stack overflow aborts the process, so a page is first
@@ -11,6 +11,8 @@ use html5ever::tendril::TendrilSink;
 use html5ever::{ParseOpts, parse_document};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use url::Url;
+
+pub mod plain;
 
 /// Largest page accepted, in bytes. The parser needs quadratic time for a tag
 /// with very many attributes; at this size the worst page takes minutes, so run

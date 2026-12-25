@@ -1,6 +1,6 @@
 [package]
 name = "hmmly-doc"
-description = "The main content of documents"
+description = "The main content of documents and plain training text"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,3 +14,6 @@ url.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
