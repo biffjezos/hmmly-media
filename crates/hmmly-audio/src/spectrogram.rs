@@ -3,8 +3,10 @@
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 
-use crate::AudioError;
 use crate::filter::to_f32;
+use crate::mix::mean;
+use crate::pcm::MAX_SOURCE_CHANNELS;
+use crate::{AudioError, MAX_DURATION_SECONDS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
 /// Shortest window accepted, in samples.
 pub const MIN_WINDOW: usize = 8;
@@ -86,6 +88,59 @@ pub fn spectrogram(
     Ok(Spectrogram { bins, values })
 }
 
+/// The model input made from a recording: the channels averaged, brought to
+/// `target_rate` by taking the nearest earlier sample (no filtering), its
+/// [`spectrogram`], and `ln(1 + x)` of every magnitude.
+///
+/// # Errors
+///
+/// [`AudioError::Channels`] for none or more than
+/// [`MAX_SOURCE_CHANNELS`], [`AudioError::PartialFrame`] for channels of
+/// unequal length, [`AudioError::SampleRate`] for a `source_rate` outside the
+/// crate's limits or a `target_rate` of zero or above [`MAX_SAMPLE_RATE`],
+/// [`AudioError::TooLong`] above [`MAX_DURATION_SECONDS`], and the errors of
+/// [`spectrogram`].
+pub fn spectral_frames(
+    channels: &[&[f32]],
+    source_rate: u32,
+    target_rate: u32,
+    window: usize,
+    hop: usize,
+    max_frames: usize,
+) -> Result<Spectrogram, AudioError> {
+    if !(1..=MAX_SOURCE_CHANNELS).contains(&channels.len()) {
+        return Err(AudioError::Channels(channels.len()));
+    }
+    let length = channels[0].len();
+    if channels.iter().any(|c| c.len() != length) {
+        return Err(AudioError::PartialFrame);
+    }
+    if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&source_rate) {
+        return Err(AudioError::SampleRate(source_rate));
+    }
+    if !(1..=MAX_SAMPLE_RATE).contains(&target_rate) {
+        return Err(AudioError::SampleRate(target_rate));
+    }
+    let (from, to) = (u64::from(source_rate), u64::from(target_rate));
+    if length as u64 > from * u64::from(MAX_DURATION_SECONDS) {
+        return Err(AudioError::TooLong);
+    }
+    // At most 3600 * 192 000 samples, so the products fit.
+    let count = usize::try_from(length as u64 * to / from).map_err(|_| AudioError::TooLong)?;
+    let signal: Vec<f32> = (0..count as u64)
+        .map(|i| {
+            // Below `length`, which is a `usize`.
+            let at = usize::try_from(i * from / to).unwrap_or(usize::MAX);
+            mean(channels.iter(), at)
+        })
+        .collect();
+    let mut out = spectrogram(&signal, window, hop, max_frames)?;
+    for value in &mut out.values {
+        *value = value.ln_1p();
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +212,33 @@ mod tests {
             Err(AudioError::TooLong)
         );
         assert!(spectrogram(&samples, 8, usize::MAX, usize::MAX).is_ok());
+    }
+
+    #[test]
+    fn spectral_frames_average_then_step_down_then_take_the_logarithm() {
+        let left: Vec<f32> = (0..90_u8).map(|i| f32::from(i % 7) / 8.0).collect();
+        let right: Vec<f32> = (0..90_u8).map(|i| f32::from(i % 5) / -8.0).collect();
+        let got = spectral_frames(&[&left, &right], 48_000, 16_000, 16, 4, 100).unwrap();
+        let signal: Vec<f32> = (0..30)
+            .map(|i| left[i * 3] / 2.0 + right[i * 3] / 2.0)
+            .collect();
+        let plain = spectrogram(&signal, 16, 4, 100).unwrap();
+        let expected: Vec<f32> = plain.values.iter().map(|v| v.ln_1p()).collect();
+        assert_eq!((got.bins, got.values), (9, expected));
+    }
+
+    #[test]
+    fn spectral_frames_refuse_bad_input() {
+        let a = [0.0_f32; 16];
+        let run = |channels: &[&[f32]], from, to| spectral_frames(channels, from, to, 8, 4, 10);
+        assert_eq!(run(&[], 8_000, 8_000), Err(AudioError::Channels(0)));
+        assert_eq!(
+            run(&[&a, &a[1..]], 8_000, 8_000),
+            Err(AudioError::PartialFrame)
+        );
+        assert_eq!(run(&[&a], 7_999, 8_000), Err(AudioError::SampleRate(7_999)));
+        assert_eq!(run(&[&a], 8_000, 0), Err(AudioError::SampleRate(0)));
+        let nan = [f32::NAN; 16];
+        assert_eq!(run(&[&nan], 8_000, 8_000), Err(AudioError::NonFinite));
     }
 }
