@@ -1,6 +1,7 @@
 //! Audio preparation shared by `HMMly` projects: streaming resampling and
-//! mono-to-stereo remixing and `EnCodec` framing of `f32` PCM, and WAV output. The `decode`
-//! feature reads audio files, the `spectrogram` feature computes spectra.
+//! mono-to-stereo remixing and `EnCodec` framing of `f32` PCM, and WAV output and the
+//! `FMSKPCM1` upload format. The `decode` feature reads audio files, the
+//! `spectrogram` feature computes spectra.
 //!
 //! Layouts are explicit: samples go in **interleaved**
 //! ([`Resampler::push_interleaved`]) and come out **planar** ([`Planar`]).
@@ -10,6 +11,8 @@ pub mod decode;
 pub mod encodec;
 mod error;
 mod filter;
+mod mix;
+pub mod pcm;
 mod planar;
 mod resample;
 #[cfg(feature = "spectrogram")]
