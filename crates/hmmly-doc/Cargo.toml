@@ -6,7 +6,13 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+# The text of PDF files. Pulls in `encoding_rs`, in part BSD-3-Clause.
+pdf = ["dep:lopdf", "dep:pdf-extract"]
+
 [dependencies]
+lopdf = { workspace = true, optional = true }
+pdf-extract = { workspace = true, optional = true }
 html5ever.workspace = true
 markup5ever_rcdom.workspace = true
 readability.workspace = true
