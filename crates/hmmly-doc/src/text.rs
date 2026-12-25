@@ -153,6 +153,7 @@ pub fn html_to_text(html: &str, width: usize, limits: HtmlLimits) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plain;
     use crate::{HTML_BYTES_CEILING, MAX_DEPTH, MAX_HTML_BYTES, NODES_CEILING};
 
     fn read(page: &str, width: usize) -> Result<String, DocError> {
@@ -180,6 +181,12 @@ mod tests {
         assert_eq!(read(&deep, 0), Err(DocError::TooDeep));
         let large = " ".repeat(MAX_HTML_BYTES + 1);
         assert_eq!(read(&large, 0), Err(DocError::TooLarge));
+    }
+
+    #[test]
+    fn a_line_of_no_break_spaces_ends_a_paragraph() {
+        assert_eq!(read("a<br>&nbsp;<br>link", 0).unwrap(), "a\n\nlink");
+        assert_eq!(plain::paragraphs("a\n \u{a0}\t\nb c", 0), "a\n\nb c");
     }
 
     #[test]

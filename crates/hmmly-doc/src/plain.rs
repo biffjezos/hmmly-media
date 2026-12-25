@@ -116,7 +116,7 @@ pub fn paragraphs(text: &str, width: usize) -> String {
     for line in text.split('\n').chain([""]) {
         if line
             .chars()
-            .all(|c| matches!(c, ' ' | '\t' | '\u{b}' | '\u{c}'))
+            .all(|c| matches!(c, ' ' | '\t' | '\u{b}' | '\u{c}' | '\u{a0}'))
         {
             if !words.is_empty() {
                 let mut lines = Vec::new();
