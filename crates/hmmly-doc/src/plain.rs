@@ -1,5 +1,7 @@
 //! Plain training text: what kind of document some bytes are, and text with
 //! its lines broken to a width. Widths count characters.
+//!
+//! The work is linear in the input, whose size the caller bounds.
 
 /// The kind of a document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -11,7 +11,7 @@ resampling and codecs, document extraction, later video. Models live in
 | `hmmly-dataset` | audio dataset manifest, file name parsing, train/validation/test split, conditioning |
 | `hmmly-random` | random source interface (no generator) |
 | `hmmly-corpus` | training corpus: sources, held-out split, batches, statistics |
-| `hmmly-doc` | the main content of a web page, document type detection, plain text preparation |
+| `hmmly-doc` | the main content of a web page, a page as plain text, document type detection, plain text preparation |
 | `hmmly-instruct` | instruction format for training and prompting, examples from text |
 | `hmmly-text` | HTML stripping, Gutenberg licence cut, whitespace cleanup, screenplay line detection, source classification, checks of generated text |
 | `hmmly-tokenizer` | BPE and unigram tokenizers |
