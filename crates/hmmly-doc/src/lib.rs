@@ -13,6 +13,9 @@ use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use url::Url;
 
 pub mod plain;
+mod text;
+
+pub use text::html_to_text;
 
 /// Largest page accepted, in bytes. The parser needs quadratic time for a tag
 /// with very many attributes; at this size the worst page takes minutes, so run
@@ -87,10 +90,17 @@ fn check_tree(document: &Handle) -> Result<(), DocError> {
     Ok(())
 }
 
-/// Parse `html` as the extraction library will, checking the tree as it grows.
-fn check_page(html: &str) -> Result<(), DocError> {
+/// Parse `html` as the extraction library will, checking its size and the tree
+/// as it grows.
+fn parse_bounded(html: &str) -> Result<RcDom, DocError> {
+    if html.len() > MAX_HTML_BYTES {
+        return Err(DocError::TooLarge);
+    }
+    // The parser drops this mark at the start of a chunk; without it, how the
+    // text is cut cannot change the tree.
+    let html = html.replace('\u{feff}', "");
     let mut parser = parse_document(RcDom::default(), ParseOpts::default());
-    let mut rest = html;
+    let mut rest = html.as_str();
     while !rest.is_empty() {
         let mut end = rest.len().min(CHUNK);
         while !rest.is_char_boundary(end) {
@@ -101,7 +111,9 @@ fn check_page(html: &str) -> Result<(), DocError> {
         check_tree(&parser.tokenizer.sink.sink.document)?;
         rest = tail;
     }
-    check_tree(&parser.finish().document)
+    let dom = parser.finish();
+    check_tree(&dom.document)?;
+    Ok(dom)
 }
 
 /// The main content of a web page as HTML, without navigation, sidebars,
@@ -116,11 +128,10 @@ pub fn main_content_html(html: &str, url: &str) -> Result<String, DocError> {
         return Err(DocError::TooLarge);
     }
     let url = Url::parse(url).map_err(|_| DocError::BadUrl)?;
-    // The parser drops this mark at the start of a chunk; without it, how the
-    // text is cut cannot change the tree.
+    // The same text as was checked.
     let html = html.replace('\u{feff}', "");
     let product = catch_unwind(AssertUnwindSafe(|| {
-        check_page(&html)?;
+        parse_bounded(&html)?;
         readability::extractor::extract(&mut html.as_bytes(), &url).map_err(|_| DocError::Failed)
     }))
     .map_err(|_| DocError::Failed)??;
