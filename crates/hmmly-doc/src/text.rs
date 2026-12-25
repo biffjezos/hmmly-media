@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use markup5ever_rcdom::{Handle, NodeData};
 
-use crate::{DocError, parse_bounded, plain};
+use crate::{DocError, HtmlLimits, parse_bounded, plain};
 
 /// Elements whose content is not text of the page.
 const DROPPED: [&str; 14] = [
@@ -129,13 +129,15 @@ fn collect(root: Handle) -> String {
 /// `main` or `article` element or `role="main"` if it has one, else of its
 /// body, without scripts, styles, navigation, forms and the like.
 ///
+/// `limits` bounds the page; see [`HtmlLimits`] before raising them.
+///
 /// # Errors
 ///
-/// [`DocError::TooLarge`], [`DocError::TooDeep`], [`DocError::TooManyNodes`],
+/// [`DocError::Limits`], [`DocError::TooLarge`], [`DocError::TooDeep`], [`DocError::TooManyNodes`],
 /// [`DocError::NoContent`] for a page without text, or [`DocError::Failed`].
-pub fn html_to_text(html: &str, width: usize) -> Result<String, DocError> {
+pub fn html_to_text(html: &str, width: usize, limits: HtmlLimits) -> Result<String, DocError> {
     let text = catch_unwind(AssertUnwindSafe(|| {
-        let dom = parse_bounded(html)?;
+        let dom = parse_bounded(html, limits)?;
         let root = find(&dom.document, is_content)
             .or_else(|| find(&dom.document, |node| tag(node) == Some("body")));
         Ok(root.map(collect).unwrap_or_default())
@@ -151,31 +153,58 @@ pub fn html_to_text(html: &str, width: usize) -> Result<String, DocError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MAX_DEPTH, MAX_HTML_BYTES};
+    use crate::{HTML_BYTES_CEILING, MAX_DEPTH, MAX_HTML_BYTES, NODES_CEILING};
+
+    fn read(page: &str, width: usize) -> Result<String, DocError> {
+        html_to_text(page, width, HtmlLimits::default())
+    }
 
     #[test]
     fn a_page_becomes_paragraphs() {
         let page = "<html><head><title>no</title></head><body><nav><article>menu</article></nav>\
             <p>outside</p><div role=main><h1>Title</h1><p>one <b>two</b><br>three</p>\
             <script>code()</script><ul><li>a</li><li>b</li></ul></div></body></html>";
-        assert_eq!(
-            html_to_text(page, 0).unwrap(),
-            "Title\n\none two three\n\na\n\nb"
-        );
+        assert_eq!(read(page, 0).unwrap(), "Title\n\none two three\n\na\n\nb");
     }
 
     #[test]
     fn without_a_content_element_the_body_is_read() {
         let page = "<p>one two</p><footer>no</footer><table><tr><td>x</td><td>y</td></tr></table>";
-        assert_eq!(html_to_text(page, 3).unwrap(), "one\ntwo\n\nxy");
+        assert_eq!(read(page, 3).unwrap(), "one\ntwo\n\nxy");
     }
 
     #[test]
     fn pages_outside_the_bounds_or_without_text_are_refused() {
-        assert_eq!(html_to_text("<nav>x</nav>", 0), Err(DocError::NoContent));
+        assert_eq!(read("<nav>x</nav>", 0), Err(DocError::NoContent));
         let deep = "<div>".repeat(MAX_DEPTH + 1);
-        assert_eq!(html_to_text(&deep, 0), Err(DocError::TooDeep));
+        assert_eq!(read(&deep, 0), Err(DocError::TooDeep));
         let large = " ".repeat(MAX_HTML_BYTES + 1);
-        assert_eq!(html_to_text(&large, 0), Err(DocError::TooLarge));
+        assert_eq!(read(&large, 0), Err(DocError::TooLarge));
+    }
+
+    #[test]
+    fn limits_can_be_raised_up_to_their_ceilings() {
+        let book = "<p>a <i>b</i> c</p>".repeat(100_000);
+        assert_eq!(read(&book, 0), Err(DocError::TooLarge));
+        let mut limits = HtmlLimits {
+            max_bytes: book.len(),
+            ..HtmlLimits::default()
+        };
+        assert_eq!(html_to_text(&book, 0, limits), Err(DocError::TooManyNodes));
+        limits.max_nodes = 600_000;
+        let text = html_to_text(&book, 0, limits).unwrap();
+        assert_eq!(text.split("\n\n").count(), 100_000);
+        for above in [
+            HtmlLimits {
+                max_bytes: HTML_BYTES_CEILING + 1,
+                ..limits
+            },
+            HtmlLimits {
+                max_nodes: NODES_CEILING + 1,
+                ..limits
+            },
+        ] {
+            assert_eq!(html_to_text("<p>x</p>", 0, above), Err(DocError::Limits));
+        }
     }
 }

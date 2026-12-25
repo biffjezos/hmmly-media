@@ -26,8 +26,38 @@ pub const MAX_DEPTH: usize = 512;
 /// Most nodes in a page's tree.
 pub const MAX_NODES: usize = 100_000;
 
-/// Bytes parsed between two checks of the tree.
+/// Highest [`HtmlLimits::max_bytes`].
+pub const HTML_BYTES_CEILING: usize = 64 * 1024 * 1024;
+/// Highest [`HtmlLimits::max_nodes`].
+pub const NODES_CEILING: usize = 4_000_000;
+
+/// Fewest and most bytes parsed between two checks of the tree.
 const CHUNK: usize = 4096;
+const MAX_CHUNK: usize = 64 * CHUNK;
+
+/// How large a page [`html_to_text`] accepts. The default is
+/// [`MAX_HTML_BYTES`] and [`MAX_NODES`]; whole books need more.
+///
+/// The parser needs quadratic time for a tag with very many attributes: a
+/// crafted page of 2 MiB takes over a minute, and a larger one far longer.
+/// Raise a limit only where the call runs in a worker that is stopped after a
+/// time limit, never on a server or on the thread of a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HtmlLimits {
+    /// Most bytes, at most [`HTML_BYTES_CEILING`].
+    pub max_bytes: usize,
+    /// Most nodes in the page's tree, at most [`NODES_CEILING`].
+    pub max_nodes: usize,
+}
+
+impl Default for HtmlLimits {
+    fn default() -> Self {
+        Self {
+            max_bytes: MAX_HTML_BYTES,
+            max_nodes: MAX_NODES,
+        }
+    }
+}
 
 /// Why a page gave no content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +68,8 @@ pub enum DocError {
     TooDeep,
     /// More than [`MAX_NODES`] nodes.
     TooManyNodes,
+    /// A limit above its ceiling.
+    Limits,
     /// The page's address is not a URL.
     BadUrl,
     /// No main content was found.
@@ -52,6 +84,7 @@ impl fmt::Display for DocError {
             Self::TooLarge => "the page is too large",
             Self::TooDeep => "the page is nested too deeply",
             Self::TooManyNodes => "the page has too many elements",
+            Self::Limits => "a page limit is above its ceiling",
             Self::BadUrl => "the page address is not a URL",
             Self::NoContent => "no main content found",
             Self::Failed => "the page could not be processed",
@@ -61,13 +94,14 @@ impl fmt::Display for DocError {
 
 impl std::error::Error for DocError {}
 
-/// Refuse a tree that is too deep or too large. Does not recurse.
-fn check_tree(document: &Handle) -> Result<(), DocError> {
+/// Refuse a tree that is too deep or too large, else return its size. Does not
+/// recurse.
+fn check_tree(document: &Handle, max_nodes: usize) -> Result<usize, DocError> {
     let mut pending = vec![(document.clone(), 0_usize)];
     let mut nodes = 0_usize;
     while let Some((node, parent_depth)) = pending.pop() {
         nodes += 1;
-        if nodes > MAX_NODES {
+        if nodes > max_nodes {
             return Err(DocError::TooManyNodes);
         }
         let mut depth = parent_depth;
@@ -87,13 +121,16 @@ fn check_tree(document: &Handle) -> Result<(), DocError> {
             pending.push((child.clone(), depth));
         }
     }
-    Ok(())
+    Ok(nodes)
 }
 
 /// Parse `html` as the extraction library will, checking its size and the tree
 /// as it grows.
-fn parse_bounded(html: &str) -> Result<RcDom, DocError> {
-    if html.len() > MAX_HTML_BYTES {
+fn parse_bounded(html: &str, limits: HtmlLimits) -> Result<RcDom, DocError> {
+    if limits.max_bytes > HTML_BYTES_CEILING || limits.max_nodes > NODES_CEILING {
+        return Err(DocError::Limits);
+    }
+    if html.len() > limits.max_bytes {
         return Err(DocError::TooLarge);
     }
     // The parser drops this mark at the start of a chunk; without it, how the
@@ -101,18 +138,21 @@ fn parse_bounded(html: &str) -> Result<RcDom, DocError> {
     let html = html.replace('\u{feff}', "");
     let mut parser = parse_document(RcDom::default(), ParseOpts::default());
     let mut rest = html.as_str();
+    // A large tree is checked less often, so that checking stays cheap.
+    let mut step = CHUNK;
     while !rest.is_empty() {
-        let mut end = rest.len().min(CHUNK);
+        let mut end = rest.len().min(step);
         while !rest.is_char_boundary(end) {
             end -= 1;
         }
         let (chunk, tail) = rest.split_at(end);
         parser.process(chunk.into());
-        check_tree(&parser.tokenizer.sink.sink.document)?;
+        let nodes = check_tree(&parser.tokenizer.sink.sink.document, limits.max_nodes)?;
+        step = nodes.clamp(CHUNK, MAX_CHUNK);
         rest = tail;
     }
     let dom = parser.finish();
-    check_tree(&dom.document)?;
+    check_tree(&dom.document, limits.max_nodes)?;
     Ok(dom)
 }
 
@@ -131,7 +171,7 @@ pub fn main_content_html(html: &str, url: &str) -> Result<String, DocError> {
     // The same text as was checked.
     let html = html.replace('\u{feff}', "");
     let product = catch_unwind(AssertUnwindSafe(|| {
-        parse_bounded(&html)?;
+        parse_bounded(&html, HtmlLimits::default())?;
         readability::extractor::extract(&mut html.as_bytes(), &url).map_err(|_| DocError::Failed)
     }))
     .map_err(|_| DocError::Failed)??;
