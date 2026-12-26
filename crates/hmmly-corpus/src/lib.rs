@@ -3,7 +3,7 @@
 //! The caller owns the source texts and hands each one over with
 //! [`Corpus::upsert`]; the corpus keeps the cleaned text and token stream,
 //! holds part of every source out, and draws batches. Randomness comes from the
-//! caller as a [`hmmly_random::RandomSource`].
+//! caller as a [`hmmly_pseudorandom::RandomSource`].
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -18,8 +18,6 @@ mod dedup;
 mod sampling;
 mod stats;
 mod store;
-#[cfg(test)]
-mod test_random;
 
 pub use cache::VocabularyCache;
 pub use sampling::{Batch, BatchDraw, ProgressError};

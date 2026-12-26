@@ -1,6 +1,6 @@
 [package]
-name = "hmmly-random"
-description = "The random source interface HMMly media crates take from their caller"
+name = "hmmly-pseudorandom"
+description = "Repeatable pseudo-random numbers from a seed, never for secrets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

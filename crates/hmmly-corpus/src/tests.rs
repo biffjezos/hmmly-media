@@ -1,8 +1,7 @@
-use hmmly_random::{RandomSource, SeededSource};
+use hmmly_pseudorandom::{PseudoRandom, RandomSource, SeededPseudoRandom};
 use hmmly_tokenizer::{BASE_VOCAB_SIZE, BOS, STORY, TASK, TokenizerKind, TrainOptions};
 
 use super::*;
-use crate::test_random::TestRandom;
 
 #[test]
 fn instruction_share_frames_windows_and_off_changes_nothing() {
@@ -14,9 +13,11 @@ fn instruction_share_frames_windows_and_off_changes_nothing() {
     framed.set_subject("a", "A storm story");
     framed.set_instruction_share(1.0);
     let ctx = 64;
-    let a = plain.sample_batch(1, ctx, &mut TestRandom::new(7)).unwrap();
+    let a = plain
+        .sample_batch(1, ctx, &mut PseudoRandom::seed_from_u64(7))
+        .unwrap();
     let b = framed
-        .sample_batch(1, ctx, &mut TestRandom::new(7))
+        .sample_batch(1, ctx, &mut PseudoRandom::seed_from_u64(7))
         .unwrap();
     assert!(!a.inputs.contains(&TASK));
     assert!(b.inputs.contains(&TASK));
@@ -26,7 +27,9 @@ fn instruction_share_frames_windows_and_off_changes_nothing() {
     let mut off = Corpus::new();
     off.upsert("a", &text, false).unwrap();
     off.set_instruction_share(0.0);
-    let c = off.sample_batch(1, ctx, &mut TestRandom::new(7)).unwrap();
+    let c = off
+        .sample_batch(1, ctx, &mut PseudoRandom::seed_from_u64(7))
+        .unwrap();
     assert_eq!(a.inputs, c.inputs);
 }
 
@@ -40,7 +43,7 @@ fn weights_and_size_balance_shift_who_is_drawn() {
         c.upsert("long", &long, false).unwrap();
         c.set_balance(balance);
         c.set_weight("short", w_short);
-        let mut rng = TestRandom::new(3);
+        let mut rng = PseudoRandom::seed_from_u64(3);
         for _ in 0..200 {
             c.sample_batch(4, 16, &mut rng).unwrap();
         }
@@ -63,7 +66,7 @@ fn weights_and_size_balance_shift_who_is_drawn() {
 fn empty_corpus_cannot_sample() {
     let mut c = Corpus::new();
     assert!(!c.can_sample(8));
-    let mut rng = TestRandom::new(0);
+    let mut rng = PseudoRandom::seed_from_u64(0);
     assert!(c.sample_batch(2, 8, &mut rng).is_none());
 }
 
@@ -72,7 +75,7 @@ fn sample_batch_has_expected_shape_and_shift() {
     let mut c = Corpus::new();
     let text = "the quick brown fox jumps over the lazy dog ".repeat(20);
     c.upsert("a", &text, false).unwrap();
-    let mut rng = TestRandom::new(42);
+    let mut rng = PseudoRandom::seed_from_u64(42);
     let batch = c.sample_batch(3, 16, &mut rng).expect("should sample");
     assert_eq!(batch.inputs.len(), 3 * 16);
     assert_eq!(batch.targets.len(), 3 * 16);
@@ -107,7 +110,7 @@ fn sample_counts_credit_the_right_source_and_sum_to_windows_drawn() {
         false,
     )
     .unwrap();
-    let mut rng = TestRandom::new(7);
+    let mut rng = PseudoRandom::seed_from_u64(7);
     let mut drawn = 0;
     for _ in 0..25 {
         drawn += c
@@ -151,7 +154,7 @@ fn every_source_contributes_to_the_held_out_stream() {
 
     // And no training window can reach the held-out tokens: the two
     // streams are separate buffers.
-    let mut rng = TestRandom::new(4);
+    let mut rng = PseudoRandom::seed_from_u64(4);
     for _ in 0..20 {
         assert!(c.sample_batch(2, 32, &mut rng).is_some());
     }
@@ -266,7 +269,7 @@ fn a_training_window_never_spans_two_sources() {
     let mut c = Corpus::new();
     c.upsert("a", &"aaaa ".repeat(500), false).unwrap();
     c.upsert("b", &"zzzz ".repeat(500), false).unwrap();
-    let mut rng = TestRandom::new(9);
+    let mut rng = PseudoRandom::seed_from_u64(9);
     for _ in 0..100 {
         let batch = c.sample_batch(4, 32, &mut rng).expect("batch");
         for window in batch.inputs.chunks(32) {
@@ -284,7 +287,7 @@ fn a_tiny_corpus_has_no_validation_split() {
         .unwrap();
     assert!(!c.can_validate(32), "too little text to hold any out");
     // ...and training still works.
-    let mut rng = TestRandom::new(1);
+    let mut rng = PseudoRandom::seed_from_u64(1);
     assert!(c.sample_batch(1, 4, &mut rng).is_some());
 }
 
@@ -294,7 +297,7 @@ fn sampling_sometimes_lands_exactly_on_a_source_boundary() {
     let text = "the quick brown fox jumps over the lazy dog ".repeat(20);
     c.upsert("a", &text, false).unwrap();
     c.upsert("b", &text, false).unwrap();
-    let mut rng = TestRandom::new(7);
+    let mut rng = PseudoRandom::seed_from_u64(7);
     let mut boundary_hits = 0;
     let trials = 500;
     for _ in 0..trials {
@@ -317,7 +320,7 @@ fn boundary_sample_rate_is_a_training_setting() {
     let text = "the quick brown fox jumps over the lazy dog ".repeat(20);
     c.upsert("a", &text, false).unwrap();
     c.set_boundary_sample_rate(1.0);
-    let mut rng = TestRandom::new(3);
+    let mut rng = PseudoRandom::seed_from_u64(3);
     for _ in 0..10 {
         let batch = c.sample_batch(1, 16, &mut rng).unwrap();
         assert_eq!(
@@ -354,7 +357,7 @@ fn sample_batch_covers_every_window_once_before_repeating_any() {
     let mut c = Corpus::new();
     c.upsert("a", &text, false).unwrap();
     c.set_boundary_sample_rate(0.0);
-    let mut rng = TestRandom::new(11);
+    let mut rng = PseudoRandom::seed_from_u64(11);
     let mut starts = std::collections::HashSet::new();
     // context_len 8 over this source holds 11 non-overlapping
     // windows; drawing 10 stays inside that one pass; a repeat among
@@ -378,7 +381,7 @@ fn consecutive_draws_favor_different_sources() {
             .unwrap();
     }
     c.set_boundary_sample_rate(0.0);
-    let mut rng = TestRandom::new(13);
+    let mut rng = PseudoRandom::seed_from_u64(13);
     let mut last: Option<String> = None;
     let mut adjacent_repeats = 0;
     for _ in 0..200 {
@@ -418,7 +421,7 @@ fn last_batch_draws_names_where_each_window_of_the_latest_batch_came_from() {
         c.upsert(letter, &format!("{letter} ").repeat(4000), false)
             .unwrap();
     }
-    let mut rng = TestRandom::new(3);
+    let mut rng = PseudoRandom::seed_from_u64(3);
     let batch = c.sample_batch(3, 16, &mut rng).expect("should sample");
     assert_eq!(c.last_batch_draws().len(), batch.batch_size);
     assert!(c.last_batch_draws().iter().all(|d| !d.excerpt.is_empty()));
@@ -605,7 +608,7 @@ fn app_order(id: &str, epoch: u32, slots: usize) -> Vec<usize> {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    let mut random = TestRandom::from_seed(hash ^ u64::from(epoch));
+    let mut random = PseudoRandom::from_seed(hash ^ u64::from(epoch));
     let mut order: Vec<usize> = (0..slots).collect();
     for i in (1..order.len()).rev() {
         let j = random.below(i + 1).unwrap();
@@ -617,7 +620,7 @@ fn app_order(id: &str, epoch: u32, slots: usize) -> Vec<usize> {
 #[test]
 fn windows_are_drawn_in_the_order_the_app_draws_them() {
     let mut c = printable();
-    let mut random = TestRandom::new(5);
+    let mut random = PseudoRandom::seed_from_u64(5);
     c.rebuild_flat_if_needed();
     let windows = (c.training_tokens() - 9) / 8 + 1;
     for epoch in 0..3 {
@@ -632,7 +635,7 @@ fn windows_are_drawn_in_the_order_the_app_draws_them() {
 #[test]
 fn a_stored_pair_resumes_at_the_same_window() {
     let mut first = printable();
-    let mut random = TestRandom::new(5);
+    let mut random = PseudoRandom::seed_from_u64(5);
     for _ in 0..16 {
         first.sample_batch(1, 8, &mut random).unwrap();
     }
@@ -640,7 +643,7 @@ fn a_stored_pair_resumes_at_the_same_window() {
     let mut second = printable();
     second.set_window_progress("a", 8, epoch, cursor).unwrap();
     assert_eq!(second.window_progress("a"), Some((epoch, cursor)));
-    let mut other = TestRandom::new(99);
+    let mut other = PseudoRandom::seed_from_u64(99);
     for _ in 0..30 {
         assert_eq!(
             second.sample_batch(1, 8, &mut other).unwrap().inputs,
@@ -686,7 +689,7 @@ fn huge_requests_and_bad_draws_do_not_panic() {
             f32::NAN
         }
     }
-    impl SeededSource for Wild {
+    impl SeededPseudoRandom for Wild {
         fn from_seed(_: u64) -> Self {
             Wild
         }

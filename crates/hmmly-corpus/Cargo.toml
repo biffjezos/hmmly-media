@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 hmmly-instruct.workspace = true
-hmmly-random.workspace = true
+hmmly-pseudorandom.workspace = true
 hmmly-text.workspace = true
 hmmly-tokenizer.workspace = true
 

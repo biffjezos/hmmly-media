@@ -417,7 +417,7 @@ name = "hmmly-corpus"
 version = "0.1.0"
 dependencies = [
  "hmmly-instruct",
- "hmmly-random",
+ "hmmly-pseudorandom",
  "hmmly-text",
  "hmmly-tokenizer",
 ]
@@ -467,7 +467,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "hmmly-random"
+name = "hmmly-pairs"
+version = "0.1.0"
+dependencies = [
+ "hmmly-pseudorandom",
+ "hmmly-wire",
+]
+
+[[package]]
+name = "hmmly-pseudorandom"
 version = "0.1.0"
 
 [[package]]
@@ -481,13 +489,14 @@ dependencies = [
 name = "hmmly-tokenizer"
 version = "0.1.0"
 dependencies = [
- "hmmly-random",
+ "hmmly-pseudorandom",
 ]
 
 [[package]]
 name = "hmmly-wire"
 version = "0.1.0"
 dependencies = [
+ "hmmly-pseudorandom",
  "miniz_oxide 0.8.9",
 ]
 
