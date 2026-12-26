@@ -1,16 +1,16 @@
-//! Extraction, and refusal of pages that would exhaust the stack. Every call
-//! runs on a 2 MiB thread.
+//! Extraction, and pages shaped to exhaust the stack. Every call runs on a
+//! 1 MiB thread, the size a browser gives.
 
-use std::fmt::Write;
-
-use hmmly_doc::{DocError, MAX_DEPTH, MAX_HTML_BYTES, main_content_html};
+use hmmly_doc::{DocError, html_to_text, main_content_html};
 
 const URL: &str = "https://example.org/page";
+const WORDS: &str = "some words of text, with commas, enough to count as a paragraph of content. ";
 
-fn extract(html: String) -> Result<String, DocError> {
+/// Both extractions of `html`, on a small stack.
+fn extract(html: String) -> (Result<String, DocError>, Result<String, DocError>) {
     std::thread::Builder::new()
-        .stack_size(2 * 1024 * 1024)
-        .spawn(move || main_content_html(&html, URL))
+        .stack_size(1 << 20)
+        .spawn(move || (main_content_html(&html, URL), html_to_text(&html, 0)))
         .unwrap()
         .join()
         .unwrap()
@@ -24,98 +24,88 @@ fn page_chrome_is_dropped_and_the_article_kept() {
         "<html><head><title>Cave</title></head><body>\
          <nav class='menu'><ul><li><a href='/'>SIDEBARMENU</a></li></ul></nav>\
          <div class='sidebar'><a href='/ad'>BUY NOW ADVERTISEMENT</a></div>\
-         <article><h1>The Cave</h1><p>{p}</p><p>{p}</p><p>{p}</p><p>{p}</p></article>\
-         <footer>COPYRIGHT FOOTER TEXT</footer></body></html>",
+         <article><h1>The Cave</h1><p>{p}</p><p>{p}</p><p>{p}</p><p>{p} <a href='b'>more</a></p>\
+         </article><footer>COPYRIGHT FOOTER TEXT</footer></body></html>",
         p = paragraph.repeat(3)
     );
-    let content = extract(html).unwrap();
+    let (content, _) = extract(html);
+    let content = content.unwrap();
     assert!(content.contains("allegory of the cave"));
+    assert!(content.contains("https://example.org/b"), "got: {content}");
     for chrome in ["SIDEBARMENU", "ADVERTISEMENT", "COPYRIGHT FOOTER"] {
         assert!(!content.contains(chrome), "got: {content}");
     }
 }
 
-/// `count` nested `tag`s around some text.
-fn nested(tag: &str, count: usize, closed: bool) -> String {
-    let mut html = format!("<{tag}>").repeat(count);
-    html.push_str("some words of text, enough to count as a paragraph of content");
-    if closed {
-        html += &format!("</{tag}>").repeat(count);
-    }
-    html
+/// `count` nested `tag`s around some text, inside `outer`.
+fn nested(outer: &str, tag: &str, count: usize) -> String {
+    format!(
+        "<html><body>{outer}{}{}",
+        format!("<{tag}>").repeat(count),
+        WORDS.repeat(20)
+    )
 }
 
 #[test]
-fn the_deepest_accepted_page_does_not_overflow() {
-    // `html` and `body` are two of the levels.
-    for tag in ["div", "b", "ul", "span", "table><tbody><tr><td"] {
-        let levels = tag.matches('<').count() + 1;
-        let html = nested(tag, (MAX_DEPTH - 2) / levels, false);
-        let result = extract(html);
-        assert_ne!(result, Err(DocError::TooDeep), "{tag}");
-    }
-}
-
-#[test]
-fn deeper_pages_are_refused() {
-    for tag in ["div", "b", "i", "span", "ul"] {
-        for closed in [true, false] {
-            for count in [MAX_DEPTH - 1, 5_000, 50_000] {
-                let result = extract(nested(tag, count, closed));
-                assert_eq!(result, Err(DocError::TooDeep), "{tag} {closed} {count}");
-            }
+fn deeply_nested_pages_do_not_overflow_the_stack() {
+    let inline = [
+        "b", "i", "span", "font", "em", "code", "sup", "label", "del", "ins", "abbr", "x-y",
+    ];
+    for outer in ["", "<div>", "<article><p>", "<table><tr><td>"] {
+        for tag in inline {
+            let (content, text) = extract(nested(outer, tag, 30_000));
+            assert!(content.is_ok(), "{outer} {tag}: {content:?}");
+            assert!(text.is_ok(), "{outer} {tag}: {text:?}");
         }
     }
-    let templates = nested("template", 5_000, false);
-    assert_eq!(extract(templates), Err(DocError::TooDeep));
-}
-
-#[test]
-fn text_that_looks_like_markup_cannot_hide_later_tags() {
-    for prefix in [
-        "<script>\"<!--\"</script>",
-        "<style>/*<!--*/</style>",
-        "<textarea><!--</textarea>",
-        "<svg><style></style></svg>",
-        "<div></b></p></span>",
-    ] {
-        let html = format!("{prefix}{}", nested("div", 5_000, false));
-        assert_eq!(extract(html), Err(DocError::TooDeep), "{prefix}");
+    // The parser takes quadratic time for these, so fewer of them.
+    let blocks = [
+        "div",
+        "section",
+        "ul><li",
+        "blockquote",
+        "table><tbody><tr><td",
+        "svg><g",
+        "math><mrow",
+        "template",
+        "object",
+        "button",
+        "a href=x><div",
+        "del><a><ins",
+        "div class=share",
+        "div style=display:none",
+    ];
+    for outer in ["", "<article>"] {
+        for tag in blocks {
+            let (content, text) = extract(nested(outer, tag, 3_000));
+            assert_ne!(content, Err(DocError::Failed), "{outer} {tag}");
+            assert_ne!(text, Err(DocError::Failed), "{outer} {tag}");
+        }
     }
 }
 
 #[test]
-fn reopened_formatting_elements_are_counted() {
-    // Unclosed formatting elements come back inside every later paragraph.
-    let mut open = String::new();
-    for i in 0..400 {
-        write!(open, "<b id=a{i}>").unwrap();
+fn an_image_in_noscript_is_found_at_any_depth() {
+    for outer in ["<article><figure><noscript>", "<article><noscript>"] {
+        let html = format!("{}<img src=a.jpg>", nested(outer, "b", 30_000));
+        let (content, _) = extract(html);
+        assert_ne!(content, Err(DocError::Failed), "{outer}");
     }
-    let deeper = format!("<p>{open}</p><p>{}x", "<div>".repeat(200));
-    assert_eq!(extract(deeper), Err(DocError::TooDeep));
-    let many = format!("<p>{open}</p>{}", "<p>x</p>".repeat(2_000));
-    assert_eq!(extract(many), Err(DocError::TooManyNodes));
 }
 
 #[test]
-fn other_refusals() {
-    let flat = "<p>x</p>".repeat(60_000);
-    assert_eq!(extract(flat), Err(DocError::TooManyNodes));
-    let large = "a".repeat(MAX_HTML_BYTES + 1);
-    assert_eq!(extract(large), Err(DocError::TooLarge));
-    assert_eq!(extract(String::new()), Err(DocError::NoContent));
+fn pages_that_were_too_large_before_are_read() {
+    let flat = "<p>x, and y, and z are words.</p>".repeat(100_000);
+    let (content, text) = extract(flat);
+    assert!(content.is_ok());
+    assert!(text.is_ok());
+}
+
+#[test]
+fn what_gives_no_content_says_why() {
+    assert_eq!(extract(String::new()).0, Err(DocError::NoContent));
     assert_eq!(
         main_content_html("<p>x</p>", "not a url"),
         Err(DocError::BadUrl)
     );
-}
-
-#[test]
-fn a_byte_order_mark_cannot_split_the_check_from_the_extraction() {
-    let html = format!(
-        "{}{}",
-        "\u{feff}".repeat(3_000),
-        nested("div", 5_000, false)
-    );
-    assert_eq!(extract(html), Err(DocError::TooDeep));
 }

@@ -2,9 +2,9 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use markup5ever_rcdom::{Handle, NodeData};
+use dom_query::{Document, NodeData, NodeRef};
 
-use crate::{DocError, HtmlLimits, parse_bounded, plain};
+use crate::{DocError, plain};
 
 /// Elements whose content is not text of the page.
 const DROPPED: [&str; 14] = [
@@ -42,33 +42,26 @@ const BLOCKS: [&str; 26] = [
 ];
 
 /// The tag of an element.
-fn tag(node: &Handle) -> Option<&str> {
-    match &node.data {
-        NodeData::Element { name, .. } => Some(&name.local),
-        _ => None,
-    }
+fn tag(node: &NodeRef) -> Option<String> {
+    node.qual_name_ref().map(|name| name.local.to_string())
 }
 
-fn dropped(node: &Handle) -> bool {
-    tag(node).is_some_and(|tag| DROPPED.contains(&tag))
+fn dropped(node: &NodeRef) -> bool {
+    node.qual_name_ref()
+        .is_some_and(|name| DROPPED.contains(&&*name.local))
 }
 
 /// Whether the node says it holds the page's content.
-fn is_content(node: &Handle) -> bool {
-    let NodeData::Element { name, attrs, .. } = &node.data else {
-        return false;
-    };
-    matches!(&*name.local, "main" | "article")
-        || attrs
-            .borrow()
-            .iter()
-            .any(|a| &*a.name.local == "role" && &*a.value == "main")
+fn is_content(node: &NodeRef) -> bool {
+    tag(node).is_some_and(|tag| {
+        tag == "main" || tag == "article" || node.attr("role").is_some_and(|r| &*r == "main")
+    })
 }
 
 /// The first element in document order that `wanted` accepts, outside dropped
 /// ones. Does not recurse.
-fn find(document: &Handle, wanted: impl Fn(&Handle) -> bool) -> Option<Handle> {
-    let mut pending = vec![document.clone()];
+fn find(root: NodeRef<'_>, wanted: impl Fn(&NodeRef) -> bool) -> Option<NodeRef<'_>> {
+    let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if dropped(&node) {
             continue;
@@ -76,16 +69,16 @@ fn find(document: &Handle, wanted: impl Fn(&Handle) -> bool) -> Option<Handle> {
         if wanted(&node) {
             return Some(node);
         }
-        pending.extend(node.children.borrow().iter().rev().cloned());
+        pending.extend(node.children_it(true));
     }
     None
 }
 
 /// The text below `root`, with line breaks where the layout has them. Does not
 /// recurse.
-fn collect(root: Handle) -> String {
-    enum Step {
-        Enter(Handle),
+fn collect(root: NodeRef) -> String {
+    enum Step<'a> {
+        Enter(NodeRef<'a>),
         EndBlock,
     }
     let mut out = String::new();
@@ -98,11 +91,15 @@ fn collect(root: Handle) -> String {
         if dropped(&node) {
             continue;
         }
-        if let NodeData::Text { contents } = &node.data {
-            out.push_str(&contents.borrow());
+        if node.is_text() {
+            node.query(|data| {
+                if let NodeData::Text { contents } = &data.data {
+                    out.push_str(contents);
+                }
+            });
             continue;
         }
-        match tag(&node) {
+        match tag(&node).as_deref() {
             Some("br") => {
                 out.push('\n');
                 continue;
@@ -113,14 +110,7 @@ fn collect(root: Handle) -> String {
             }
             _ => {}
         }
-        pending.extend(
-            node.children
-                .borrow()
-                .iter()
-                .rev()
-                .cloned()
-                .map(Step::Enter),
-        );
+        pending.extend(node.children_it(true).map(Step::Enter));
     }
     out
 }
@@ -129,20 +119,17 @@ fn collect(root: Handle) -> String {
 /// `main` or `article` element or `role="main"` if it has one, else of its
 /// body, without scripts, styles, navigation, forms and the like.
 ///
-/// `limits` bounds the page; see [`HtmlLimits`] before raising them.
-///
 /// # Errors
 ///
-/// [`DocError::Limits`], [`DocError::TooLarge`], [`DocError::TooDeep`], [`DocError::TooManyNodes`],
 /// [`DocError::NoContent`] for a page without text, or [`DocError::Failed`].
-pub fn html_to_text(html: &str, width: usize, limits: HtmlLimits) -> Result<String, DocError> {
+pub fn html_to_text(html: &str, width: usize) -> Result<String, DocError> {
     let text = catch_unwind(AssertUnwindSafe(|| {
-        let dom = parse_bounded(html, limits)?;
-        let root = find(&dom.document, is_content)
-            .or_else(|| find(&dom.document, |node| tag(node) == Some("body")));
-        Ok(root.map(collect).unwrap_or_default())
+        let page = Document::from(html);
+        let root = find(page.root(), is_content)
+            .or_else(|| find(page.root(), |node| tag(node).as_deref() == Some("body")));
+        root.map(collect).unwrap_or_default()
     }))
-    .map_err(|_| DocError::Failed)??;
+    .map_err(|_| DocError::Failed)?;
     let text = plain::paragraphs(&text, width);
     if text.is_empty() {
         return Err(DocError::NoContent);
@@ -153,65 +140,41 @@ pub fn html_to_text(html: &str, width: usize, limits: HtmlLimits) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plain;
-    use crate::{HTML_BYTES_CEILING, MAX_DEPTH, MAX_HTML_BYTES, NODES_CEILING};
-
-    fn read(page: &str, width: usize) -> Result<String, DocError> {
-        html_to_text(page, width, HtmlLimits::default())
-    }
 
     #[test]
     fn a_page_becomes_paragraphs() {
         let page = "<html><head><title>no</title></head><body><nav><article>menu</article></nav>\
             <p>outside</p><div role=main><h1>Title</h1><p>one <b>two</b><br>three</p>\
             <script>code()</script><ul><li>a</li><li>b</li></ul></div></body></html>";
-        assert_eq!(read(page, 0).unwrap(), "Title\n\none two three\n\na\n\nb");
+        assert_eq!(
+            html_to_text(page, 0).unwrap(),
+            "Title\n\none two three\n\na\n\nb"
+        );
     }
 
     #[test]
     fn without_a_content_element_the_body_is_read() {
         let page = "<p>one two</p><footer>no</footer><table><tr><td>x</td><td>y</td></tr></table>";
-        assert_eq!(read(page, 3).unwrap(), "one\ntwo\n\nxy");
+        assert_eq!(html_to_text(page, 3).unwrap(), "one\ntwo\n\nxy");
+        assert_eq!(html_to_text("<nav>x</nav>", 0), Err(DocError::NoContent));
     }
 
     #[test]
-    fn pages_outside_the_bounds_or_without_text_are_refused() {
-        assert_eq!(read("<nav>x</nav>", 0), Err(DocError::NoContent));
-        let deep = "<div>".repeat(MAX_DEPTH + 1);
-        assert_eq!(read(&deep, 0), Err(DocError::TooDeep));
-        let large = " ".repeat(MAX_HTML_BYTES + 1);
-        assert_eq!(read(&large, 0), Err(DocError::TooLarge));
+    fn text_after_a_stray_end_tag_in_a_drawing_is_kept() {
+        let page = "<p>before</p><svg></p><p>after</p>";
+        assert_eq!(html_to_text(page, 0).unwrap(), "before\n\nafter");
     }
 
     #[test]
     fn a_line_of_no_break_spaces_ends_a_paragraph() {
-        assert_eq!(read("a<br>&nbsp;<br>link", 0).unwrap(), "a\n\nlink");
+        assert_eq!(html_to_text("a<br>&nbsp;<br>link", 0).unwrap(), "a\n\nlink");
         assert_eq!(plain::paragraphs("a\n \u{a0}\t\nb c", 0), "a\n\nb c");
     }
 
     #[test]
-    fn limits_can_be_raised_up_to_their_ceilings() {
-        let book = "<p>a <i>b</i> c</p>".repeat(100_000);
-        assert_eq!(read(&book, 0), Err(DocError::TooLarge));
-        let mut limits = HtmlLimits {
-            max_bytes: book.len(),
-            ..HtmlLimits::default()
-        };
-        assert_eq!(html_to_text(&book, 0, limits), Err(DocError::TooManyNodes));
-        limits.max_nodes = 600_000;
-        let text = html_to_text(&book, 0, limits).unwrap();
-        assert_eq!(text.split("\n\n").count(), 100_000);
-        for above in [
-            HtmlLimits {
-                max_bytes: HTML_BYTES_CEILING + 1,
-                ..limits
-            },
-            HtmlLimits {
-                max_nodes: NODES_CEILING + 1,
-                ..limits
-            },
-        ] {
-            assert_eq!(html_to_text("<p>x</p>", 0, above), Err(DocError::Limits));
-        }
+    fn a_large_page_is_read_whole() {
+        let book = "<p>a <i>b</i> c</p>".repeat(200_000);
+        let text = html_to_text(&book, 0).unwrap();
+        assert_eq!(text.split("\n\n").count(), 200_000);
     }
 }
