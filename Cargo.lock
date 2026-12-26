@@ -485,6 +485,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hmmly-wire"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
 name = "html-escape"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
