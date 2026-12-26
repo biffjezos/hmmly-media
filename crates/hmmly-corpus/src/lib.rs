@@ -18,8 +18,6 @@ mod dedup;
 mod sampling;
 mod stats;
 mod store;
-#[cfg(test)]
-mod test_random;
 
 pub use cache::VocabularyCache;
 pub use sampling::{Batch, BatchDraw, ProgressError};

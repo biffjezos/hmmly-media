@@ -1,8 +1,7 @@
 //! Network input of a pixel, crops and batches.
 
-use hmmly_random::BitSource;
+use hmmly_random::Rng;
 
-use crate::noise::top_bits;
 use crate::{
     CH_DIFF, CH_IN, CH_IN_DIFF, CH_IN_V1, CORRECTION_SCALE, MIN_TRAIN, PATCH, Pair, PairError,
     Pairs, T_MAX, T_MIN, alpha_bar, gauss_at, group_of, is_diffusion, near_test, pixels,
@@ -128,26 +127,25 @@ pub fn put_crop(
     Ok(())
 }
 
-/// A draw below `n`, which is not zero.
-fn draw(source: &mut impl BitSource, n: usize) -> usize {
-    let n = u64::try_from(n).unwrap_or(u64::MAX).max(1);
-    usize::try_from(source.next_bits() % n).unwrap_or(0)
+/// A draw below `n`; zero when `n` is.
+fn draw(rng: &mut Rng, n: usize) -> usize {
+    rng.gen_range(n).unwrap_or(0)
 }
 
 /// The next training batch: random training pairs, random crops, mirrored at
 /// random; for a diffusion network with noise. `None` while there are fewer
 /// than [`MIN_TRAIN`] training pairs; nothing is drawn then.
 ///
-/// The values depend on the draws of `source`, in this order: per crop its
+/// The values depend on the draws of `rng`, in this order: per crop its
 /// pair, column, row and mirroring; then per crop of a diffusion batch its noise
 /// level and one key per value for [`gauss_at`].
 ///
 /// # Errors
 ///
 /// [`PairError::Channels`].
-pub fn next_batch<S: BitSource>(
+pub fn next_batch(
     pairs: &Pairs,
-    source: &mut S,
+    rng: &mut Rng,
     (cin, co): (usize, usize),
 ) -> Result<Option<Batch>, PairError> {
     channels(cin, co)?;
@@ -164,10 +162,10 @@ pub fn next_batch<S: BitSource>(
     let mut input = vec![0.0; BATCH * cin * area];
     let mut target = vec![0.0; BATCH * co * area];
     for slot in 0..BATCH {
-        let pair = train[draw(source, train.len())];
-        let cx = draw(source, pair.w - PATCH + 1);
-        let cy = draw(source, pair.h - PATCH + 1);
-        let flip = source.next_bits() & 1 == 1;
+        let pair = train[draw(rng, train.len())];
+        let cx = draw(rng, pair.w - PATCH + 1);
+        let cy = draw(rng, pair.h - PATCH + 1);
+        let flip = rng.next_u64() & 1 == 1;
         put_crop(
             pair,
             (cx, cy),
@@ -179,7 +177,7 @@ pub fn next_batch<S: BitSource>(
         )?;
     }
     if is_diffusion(cin) {
-        add_noise(&mut input, &mut target, source);
+        add_noise(&mut input, &mut target, rng);
     }
     Ok(Some(Batch {
         input,
@@ -191,11 +189,11 @@ pub fn next_batch<S: BitSource>(
 /// Turn a batch of corrections into diffusion training data: the target
 /// becomes the clean scaled correction, and the extra input channels get it
 /// with noise of a random level, and that level.
-fn add_noise<S: BitSource>(input: &mut [f32], target: &mut [f32], source: &mut S) {
+fn add_noise(input: &mut [f32], target: &mut [f32], rng: &mut Rng) {
     let cin = CH_IN_DIFF;
     let area = PATCH * PATCH;
     for slot in 0..BATCH {
-        let level = T_MIN + (T_MAX - T_MIN) * top_bits(source.next_bits()) / 16_777_216.0;
+        let level = T_MIN + (T_MAX - T_MIN) * rng.next_f32();
         let signal = alpha_bar(level);
         let (signal, noise) = (signal.sqrt(), (1.0 - signal).sqrt());
         for c in 0..DIFF_PLANES {
@@ -203,7 +201,7 @@ fn add_noise<S: BitSource>(input: &mut [f32], target: &mut [f32], source: &mut S
                 let at = (slot * DIFF_PLANES + c) * area + o;
                 let clean = (target[at] * CORRECTION_SCALE[c]).clamp(-1.0, 1.0);
                 target[at] = clean;
-                let eps = gauss_at::<S>(source.next_bits());
+                let eps = gauss_at(rng.next_u64());
                 input[(slot * cin + CH_IN + c) * area + o] = signal * clean + noise * eps;
             }
         }

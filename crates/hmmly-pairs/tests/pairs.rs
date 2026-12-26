@@ -5,29 +5,9 @@ use hmmly_pairs::{
     T_MAX, T_MIN, alpha_bar, alpha_of, group_of, is_test, near_test, next_batch, pixel_input,
     put_crop,
 };
-use hmmly_random::BitSource;
+use hmmly_random::Rng;
 
-/// The generator the original code used (xorshift64*), for the tests only.
-#[derive(Debug, PartialEq)]
-struct TestBits(u64);
-
-impl BitSource for TestBits {
-    fn from_state(state: u64) -> Self {
-        Self(state)
-    }
-
-    fn next_bits(&mut self) -> u64 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-}
-
-/// Where the original code started.
-const START: u64 = 0x9e37_79b9_7f4a_7c15;
+const SEED: u64 = 7;
 
 fn byte(value: usize) -> u8 {
     u8::try_from(value % 256).unwrap()
@@ -159,19 +139,19 @@ fn crops_outside_and_buffers_too_short_are_errors() {
 
 #[test]
 fn too_few_pairs_give_no_batch() {
-    let mut source = TestBits(START);
+    let mut rng = Rng::seed_from_u64(SEED);
     // Pairs 77 and after are held out or next to held-out ones.
     let pairs = filled(MIN_TRAIN - 1);
-    assert_eq!(next_batch(&pairs, &mut source, (CH_IN, 4)), Ok(None));
-    assert_eq!(source, TestBits(START));
-    assert!(next_batch(&pairs, &mut source, (CH_IN, 9)).is_err());
+    assert_eq!(next_batch(&pairs, &mut rng, (CH_IN, 4)), Ok(None));
+    assert_eq!(rng.next_u64(), Rng::seed_from_u64(SEED).next_u64());
+    assert!(next_batch(&pairs, &mut rng, (CH_IN, 9)).is_err());
 }
 
 #[test]
 fn a_diffusion_batch_has_the_clean_target_noise_and_level() {
     let pairs = filled(110);
-    let mut source = TestBits(START);
-    let batch = next_batch(&pairs, &mut source, (CH_IN_DIFF, 4))
+    let mut rng = Rng::seed_from_u64(SEED);
+    let batch = next_batch(&pairs, &mut rng, (CH_IN_DIFF, 4))
         .unwrap()
         .unwrap();
     let area = PATCH * PATCH;
@@ -194,25 +174,49 @@ fn a_diffusion_batch_has_the_clean_target_noise_and_level() {
     }
 }
 
-/// Hashes of the batches of the code this crate was moved from, for the same
-/// pairs and state: a network trained on one is the same as on the other.
+fn hash<'a>(values: impl Iterator<Item = &'a f32>) -> u64 {
+    values
+        .flat_map(|v| v.to_bits().to_le_bytes())
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| {
+            (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+        })
+}
+
+/// Hashes of what the code this crate was moved from writes for the same crops:
+/// a network sees a pair the same way as before.
 #[test]
-fn batches_are_bit_identical_to_the_original() {
+fn crops_are_bit_identical_to_the_original() {
+    let area = PATCH * PATCH;
+    for (cin, co, expected) in [
+        (CH_IN, 3, 0x4988_45e4_ad08_5f4e_u64),
+        (CH_IN, 4, 0x4ac0_ae68_7762_ff4e),
+    ] {
+        let (mut input, mut target) = (vec![0.0; 3 * cin * area], vec![0.0; 3 * co * area]);
+        for (slot, (crop, flip)) in [((0, 0), false), ((16, 6), true), ((5, 3), false)]
+            .into_iter()
+            .enumerate()
+        {
+            let pair = synthetic(slot, 80, 70);
+            put_crop(&pair, crop, flip, slot, (cin, co), &mut input, &mut target).unwrap();
+        }
+        assert_eq!(hash(input.iter().chain(&target)), expected, "{co}");
+    }
+}
+
+/// The batches of a seed stay what they are.
+#[test]
+fn batches_of_a_seed_do_not_change() {
     let pairs = filled(110);
     for (channels, expected) in [
-        ((CH_IN, 3), 0xf7a1_e8b4_f217_b134_u64),
-        ((CH_IN_DIFF, 4), 0x4362_86e5_4fa9_5e1f),
+        ((CH_IN, 3), 0xf57b_ca61_af6d_481d_u64),
+        ((CH_IN_DIFF, 4), 0x85a8_7c63_3ad0_7d47),
     ] {
-        let mut source = TestBits(START);
-        let batch = next_batch(&pairs, &mut source, channels).unwrap().unwrap();
-        let hash = batch
-            .input
-            .iter()
-            .chain(&batch.target)
-            .flat_map(|v| v.to_bits().to_le_bytes())
-            .fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-                (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
-            });
-        assert_eq!(hash, expected, "{channels:?}");
+        let mut rng = Rng::seed_from_u64(SEED);
+        let batch = next_batch(&pairs, &mut rng, channels).unwrap().unwrap();
+        assert_eq!(
+            hash(batch.input.iter().chain(&batch.target)),
+            expected,
+            "{channels:?}"
+        );
     }
 }

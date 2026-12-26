@@ -9,7 +9,7 @@ resampling and codecs, document extraction, later video. Models live in
 | `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, the `FMSKPCM1` upload format, file decoding (feature `decode`), EnCodec input conversion, spectrograms |
 | `hmmly-codec-tokens` | the `FSCODEC1` token file and its training chunks |
 | `hmmly-dataset` | audio dataset manifest, file name parsing, train/validation/test split, conditioning |
-| `hmmly-random` | random source interface (no generator) |
+| `hmmly-random` | random source interfaces and the one generator, never for secrets |
 | `hmmly-corpus` | training corpus: sources, held-out split, batches, statistics |
 | `hmmly-doc` | the main content of a web page, a page as plain text, PDF text (feature `pdf`), document type detection, plain text preparation |
 | `hmmly-docfile` | URL lists and saved training documents |

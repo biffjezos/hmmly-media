@@ -9,5 +9,8 @@ publish.workspace = true
 [dependencies]
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
+[dev-dependencies]
+hmmly-random.workspace = true
+
 [lints]
 workspace = true

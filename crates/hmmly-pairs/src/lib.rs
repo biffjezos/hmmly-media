@@ -11,8 +11,8 @@
 //! mask, the inverse depth and the kind of surface, and learns the correction
 //! added to the render's colour (and depth).
 //!
-//! The caller supplies the randomness as a [`hmmly_random::BitSource`]; this
-//! crate ships no generator.
+//! Draws come from [`hmmly_random::Rng`], whose state the caller owns: the same
+//! seed gives the same batches.
 
 use std::fmt;
 
