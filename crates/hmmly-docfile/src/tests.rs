@@ -120,6 +120,24 @@ fn limits_are_errors() {
     assert_eq!(parse_url_list(&deep), Err(DocfileError::TooDeep));
     let header = format!("---\n{}---\n", "a: b\n".repeat(MAX_HEADER_BYTES / 5 + 2));
     assert_eq!(parse_url_list(&header), Err(DocfileError::TooLarge));
-    let file = " ".repeat(MAX_FILE_BYTES + 1);
-    assert_eq!(parse_documents(&file), Err(DocfileError::TooLarge));
+}
+
+#[test]
+fn a_file_over_64_mib_is_read_whole() {
+    let document = Document {
+        title: "t".to_owned(),
+        text: "a line of text\n".repeat(70_000),
+        ..Document::default()
+    };
+    let file = format_document(&document).repeat(70);
+    assert!(file.len() > 64 * 1024 * 1024);
+    let read = parse_documents(&file).unwrap().unwrap();
+    assert_eq!(read.len(), 70);
+    assert_eq!(read[69].text, document.text);
+    let list = format!(
+        "---\ntype: url-list\n---\n{}",
+        "https://example.org/a\n".repeat(3_200_000)
+    );
+    assert!(list.len() > 64 * 1024 * 1024);
+    assert_eq!(parse_url_list(&list).unwrap().unwrap().len(), 1);
 }

@@ -3,8 +3,10 @@
 //!
 //! The frontmatter is the small part of YAML these files use: maps, lists,
 //! quoted and plain scalars, inline lists and `|` or `>` blocks. Input is
-//! untrusted and bounded. Text that is not such a file is `None`; a file that
-//! is one and breaks a limit is an error.
+//! untrusted: header size and nesting are bounded, and the time and memory
+//! taken grow in proportion to the file, whose size the caller bounds. Text
+//! that is not such a file is `None`; a file that is one and breaks a limit is
+//! an error.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -15,8 +17,6 @@ mod yaml;
 
 use yaml::Value;
 
-/// Largest file read, in bytes.
-pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 /// Largest frontmatter block, in bytes.
 pub const MAX_HEADER_BYTES: usize = 4 * 1024 * 1024;
 /// Most maps and lists nested inside one another in a frontmatter block.
@@ -25,7 +25,7 @@ pub const MAX_DEPTH: usize = 16;
 /// Why a file was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocfileError {
-    /// More than [`MAX_FILE_BYTES`] or [`MAX_HEADER_BYTES`].
+    /// A header of more than [`MAX_HEADER_BYTES`].
     TooLarge,
     /// Nested deeper than [`MAX_DEPTH`].
     TooDeep,
@@ -34,7 +34,7 @@ pub enum DocfileError {
 impl fmt::Display for DocfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::TooLarge => "the file is too large",
+            Self::TooLarge => "the file header is too large",
             Self::TooDeep => "the file header is nested too deeply",
         })
     }
@@ -176,9 +176,6 @@ fn meta(header: &Value) -> Meta {
 ///
 /// See [`DocfileError`].
 pub fn parse_url_list(text: &str) -> Result<Option<Vec<UrlEntry>>, DocfileError> {
-    if text.len() > MAX_FILE_BYTES {
-        return Err(DocfileError::TooLarge);
-    }
     let Some((header, length)) = typed(text, "url-list")? else {
         return Ok(None);
     };
@@ -268,9 +265,6 @@ fn utf16_prefix(text: &str, units: usize) -> usize {
 ///
 /// See [`DocfileError`].
 pub fn parse_documents(text: &str) -> Result<Option<Vec<Document>>, DocfileError> {
-    if text.len() > MAX_FILE_BYTES {
-        return Err(DocfileError::TooLarge);
-    }
     let mut documents = Vec::new();
     let mut rest = text;
     loop {
