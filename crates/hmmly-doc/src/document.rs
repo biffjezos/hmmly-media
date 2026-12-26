@@ -77,21 +77,17 @@ pub fn document_text(
     Ok(text)
 }
 
-/// The value of the first `charset=` parameter that has one, without quotes.
-fn charset(content_type: &str) -> Option<String> {
-    let lower = content_type.to_ascii_lowercase();
-    lower.match_indices("charset=").find_map(|(at, found)| {
-        let value = lower[at + found.len()..]
-            .split(|c: char| c == ';' || c.is_whitespace())
-            .next()?;
-        (!value.is_empty()).then(|| value.replace(['"', '\''], ""))
-    })
-}
-
 /// `bytes` in the character set of `content_type`, else UTF-8. A byte order mark
 /// of that set is dropped, and what is not valid becomes U+FFFD.
 fn decode(bytes: &[u8], content_type: &str) -> String {
-    let encoding = charset(content_type)
+    // The label is the first value that starts with one: it ends at white space
+    // and may be quoted.
+    let declared = content_type.to_ascii_lowercase();
+    let label = plain::charsets(&declared)
+        .filter_map(|value| value.split(char::is_whitespace).next())
+        .find(|value| !value.is_empty())
+        .map(|value| value.replace(['"', '\''], ""));
+    let encoding = label
         .and_then(|label| Encoding::for_label_no_replacement(label.as_bytes()))
         .unwrap_or(UTF_8);
     encoding.decode_with_bom_removal(bytes).0.into_owned()

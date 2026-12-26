@@ -62,6 +62,15 @@ pub(crate) fn media_type(content_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// What follows each `charset=` of an ASCII-lowercased `Content-Type` value, up
+/// to the next `;`.
+pub(crate) fn charsets(content_type: &str) -> impl Iterator<Item = &str> {
+    content_type
+        .match_indices("charset=")
+        .map(|(at, found)| &content_type[at + found.len()..])
+        .map(|rest| rest.split(';').next().unwrap_or_default())
+}
+
 /// Break `line` at spaces so no piece is longer than `width` characters; a
 /// single longer word stays whole. A `width` of 0 leaves the line alone.
 fn wrap_line(line: &str, width: usize, out: &mut Vec<String>) {
@@ -142,9 +151,8 @@ pub fn plain_text(bytes: &[u8], content_type: &str, width: usize) -> Option<Stri
         return None;
     }
     let declared = content_type.to_ascii_lowercase();
-    if let Some((_, rest)) = declared.split_once("charset=") {
-        let name = rest.split(';').next().unwrap_or_default();
-        let name = name.trim().trim_matches(['"', '\'']);
+    if let Some(value) = charsets(&declared).next() {
+        let name = value.trim().trim_matches(['"', '\'']);
         if name != "utf-8" && name != "utf8" {
             return None;
         }

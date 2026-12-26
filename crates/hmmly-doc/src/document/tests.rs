@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn text_is_read_in_its_character_set() {
-    let cases: [(&str, &[u8], &str); 8] = [
+    let cases: [(&str, &[u8], &str); 10] = [
         ("text/plain", b"\xef\xbb\xbfa\xc3\xa9", "a\u{e9}"),
         (
             "text/plain; charset=\"ISO-8859-1\"",
@@ -15,6 +15,8 @@ fn text_is_read_in_its_character_set() {
         ("text/plain; charset=unknown", b"a\xff", "a\u{fffd}"),
         ("text/plain; charset=iso-2022-kr", b"ab", "ab"),
         ("text/plain; charset=; charset=koi8-r", b"\xc1", "\u{430}"),
+        ("text/plain; charset=koi8-r x=1", b"\xc1", "\u{430}"),
+        ("text/plain; charset= koi8-r", b"\xc1", "\u{fffd}"),
     ];
     for (content_type, bytes, expected) in cases {
         assert_eq!(decode(bytes, content_type), expected, "{content_type}");
