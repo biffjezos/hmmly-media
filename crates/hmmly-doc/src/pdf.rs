@@ -7,13 +7,15 @@
 //!
 //! - a page whose `/Parent` chain loops or is very long,
 //! - `Do` operators nested too deeply (a form that draws itself), or so many of
-//!   them that extraction would not end,
+//!   them on one page that extraction would not end,
 //! - font maps and font headers that open many brackets without closing them,
 //!   which their parsers read recursively.
 //!
-//! This does not bound memory: a small compressed stream can expand until none
-//! is left, and a font map can name billions of characters. Run untrusted files
-//! in a worker that is stopped after a time limit.
+//! No file is refused for its size or number of pages. So this bounds neither
+//! memory nor time: a small compressed stream can expand until none is left, a
+//! font map can name billions of characters, and the limits on `Do` are for one
+//! page, so a crafted file takes that much work again for every page. Run
+//! untrusted files in a worker that is stopped after a time limit.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -27,16 +29,13 @@ use pdf_extract::{PlainTextOutput, output_doc};
 /// ships a program or page with it has to include the notice.
 pub const ENCODING_RS_NOTICE: &str = include_str!("../third-party/encoding_rs-WHATWG.txt");
 
-/// Largest file accepted, in bytes.
-pub const MAX_PDF_BYTES: usize = 64 * 1024 * 1024;
-
 /// Longest chain of page tree nodes above a page.
 const MAX_PARENTS: usize = 64;
 /// Most `Do` operators inside one another.
 const MAX_FORM_DEPTH: usize = 16;
-/// Most `Do` operators carried out in one file.
+/// Most `Do` operators carried out on one page.
 const MAX_INVOCATIONS: usize = 10_000;
-/// Most bytes of page and form content read in one file.
+/// Most bytes of content read for one page and the forms it draws.
 const MAX_CONTENT_BYTES: usize = 256 * 1024 * 1024;
 /// Most brackets left open in one font map or font header; see [`openers`].
 /// On a 1 MiB stack an unoptimised build overflows at about 200.
@@ -45,8 +44,6 @@ const MAX_OPENERS: usize = 128;
 /// Why a PDF gave no text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PdfError {
-    /// More than [`MAX_PDF_BYTES`].
-    TooLarge,
     /// It needs a password.
     Encrypted,
     /// It could not be read.
@@ -60,7 +57,6 @@ pub enum PdfError {
 impl fmt::Display for PdfError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::TooLarge => "the PDF is too large",
             Self::Encrypted => "the PDF needs a password",
             Self::Malformed => "the PDF could not be read",
             Self::TooComplex => "the PDF is nested or repeated beyond the limits",
@@ -77,9 +73,6 @@ impl std::error::Error for PdfError {}
 ///
 /// See [`PdfError`].
 pub fn pdf_text(bytes: &[u8]) -> Result<String, PdfError> {
-    if bytes.len() > MAX_PDF_BYTES {
-        return Err(PdfError::TooLarge);
-    }
     let text = catch_unwind(AssertUnwindSafe(|| {
         let mut document = Document::load_mem(bytes).map_err(|_| PdfError::Malformed)?;
         if document.is_encrypted() && document.decrypt("").is_err() {
@@ -232,18 +225,17 @@ fn resources<'a>(
 /// Follow every `Do` of every page as the library will, within the limits.
 fn check_pages(document: &Document) -> Result<(), PdfError> {
     let empty = Dictionary::new();
-    let mut invocations = 0;
-    let mut read = 0_usize;
     for page in document.get_pages().into_values() {
         let content = document
             .get_page_content(page)
             .map_err(|_| PdfError::Malformed)?;
+        let mut invocations = 0;
+        let mut read = content.len();
+        if read > MAX_CONTENT_BYTES {
+            return Err(PdfError::TooComplex);
+        }
         let mut pending = vec![(content, resources(document, page, &empty)?, 0)];
         while let Some((content, resources, depth)) = pending.pop() {
-            read = read.saturating_add(content.len());
-            if read > MAX_CONTENT_BYTES {
-                return Err(PdfError::TooComplex);
-            }
             let content = Content::decode(&content).map_err(|_| PdfError::Malformed)?;
             for operation in content.operations {
                 if operation.operator != "Do" {
