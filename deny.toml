@@ -14,6 +14,12 @@ private = { ignore = true }
 # symphonia (MPL-2.0) is accepted for now, for its crates only (owner decision);
 # it reads audio files behind hmmly-audio's `decode` feature.
 exceptions = [
+    # MPL-2.0 is accepted for what hmmly-doc's main-content extraction
+    # (dom_smoothie) needs for CSS selectors (owner decision, these crates only).
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
     # BSD-3-Clause covers encoding data in encoding_rs, pulled in by hmmly-doc's
     # `pdf` feature (owner decision: this crate only). Its notice is
     # crates/hmmly-doc/third-party/encoding_rs-WHATWG.txt.

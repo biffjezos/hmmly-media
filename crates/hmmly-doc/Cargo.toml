@@ -13,10 +13,8 @@ pdf = ["dep:lopdf", "dep:pdf-extract"]
 [dependencies]
 lopdf = { workspace = true, optional = true }
 pdf-extract = { workspace = true, optional = true }
-html5ever.workspace = true
-markup5ever_rcdom.workspace = true
-readability.workspace = true
-url.workspace = true
+dom_query.workspace = true
+dom_smoothie.workspace = true
 
 [lints]
 workspace = true
