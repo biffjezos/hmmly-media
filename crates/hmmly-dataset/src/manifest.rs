@@ -191,8 +191,8 @@ fn check_item(item: &DatasetItem) -> Result<(), DatasetError> {
         || !item.audio_sha256.bytes().all(|b| b.is_ascii_hexdigit())
     {
         "has an invalid SHA-256 digest"
-    } else if item.duration_ms == 0 || item.duration_ms > 60 * 60 * 1000 {
-        "duration must be in 1..3600000 ms"
+    } else if item.duration_ms == 0 {
+        "duration must not be zero"
     } else if !(8000..=192_000).contains(&item.sample_rate) {
         "sample rate is outside 8000..192000 Hz"
     } else if !(1..=2).contains(&item.channels) {

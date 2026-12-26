@@ -6,7 +6,7 @@ use rustfft::num_complex::Complex;
 use crate::filter::to_f32;
 use crate::mix::mean;
 use crate::pcm::MAX_SOURCE_CHANNELS;
-use crate::{AudioError, MAX_DURATION_SECONDS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
+use crate::{AudioError, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
 /// Shortest window accepted, in samples.
 pub const MIN_WINDOW: usize = 8;
@@ -32,7 +32,7 @@ pub struct Spectrogram {
 ///
 /// [`AudioError::Parameters`] unless `window` is within [`MIN_WINDOW`]`..=`
 /// [`MAX_WINDOW`] and `hop` and `max_frames` are positive,
-/// [`AudioError::NonFinite`], or [`AudioError::TooLong`] if the result would
+/// [`AudioError::NonFinite`], or [`AudioError::TooLarge`] if the result would
 /// have more than [`MAX_VALUES`] values.
 pub fn spectrogram(
     samples: &[f32],
@@ -53,13 +53,13 @@ pub fn spectrogram(
             values: Vec::new(),
         });
     };
-    let total = (spare / hop).checked_add(1).ok_or(AudioError::TooLong)?;
+    let total = (spare / hop).checked_add(1).ok_or(AudioError::TooLarge)?;
     let stride = total.div_ceil(max_frames).max(1);
     let size = total
         .div_ceil(stride)
         .checked_mul(bins)
         .filter(|&size| size <= MAX_VALUES)
-        .ok_or(AudioError::TooLong)?;
+        .ok_or(AudioError::TooLarge)?;
 
     let as_f32 = |n: usize| to_f32(u32::try_from(n).unwrap_or(u32::MAX));
     let length = as_f32(window);
@@ -98,7 +98,7 @@ pub fn spectrogram(
 /// [`MAX_SOURCE_CHANNELS`], [`AudioError::PartialFrame`] for channels of
 /// unequal length, [`AudioError::SampleRate`] for a `source_rate` outside the
 /// crate's limits or a `target_rate` of zero or above [`MAX_SAMPLE_RATE`],
-/// [`AudioError::TooLong`] above [`MAX_DURATION_SECONDS`], and the errors of
+/// [`AudioError::TooLarge`], and the errors of
 /// [`spectrogram`].
 pub fn spectral_frames(
     channels: &[&[f32]],
@@ -122,11 +122,10 @@ pub fn spectral_frames(
         return Err(AudioError::SampleRate(target_rate));
     }
     let (from, to) = (u64::from(source_rate), u64::from(target_rate));
-    if length as u64 > from * u64::from(MAX_DURATION_SECONDS) {
-        return Err(AudioError::TooLong);
-    }
-    // At most 3600 * 192 000 samples, so the products fit.
-    let count = usize::try_from(length as u64 * to / from).map_err(|_| AudioError::TooLong)?;
+    let count = (length as u64)
+        .checked_mul(to)
+        .and_then(|samples| usize::try_from(samples / from).ok())
+        .ok_or(AudioError::TooLarge)?;
     let signal: Vec<f32> = (0..count as u64)
         .map(|i| {
             // Below `length`, which is a `usize`.
@@ -209,7 +208,7 @@ mod tests {
         let many = vec![0.0; MAX_VALUES / 5 + 100];
         assert_eq!(
             spectrogram(&many, 8, 1, usize::MAX),
-            Err(AudioError::TooLong)
+            Err(AudioError::TooLarge)
         );
         assert!(spectrogram(&samples, 8, usize::MAX, usize::MAX).is_ok());
     }

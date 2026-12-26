@@ -4,6 +4,9 @@
 //! A file is the magic `FSCODEC1`, the header length (`u32`, little-endian), a
 //! JSON header and the ids of each segment, codebook by codebook, as
 //! little-endian `u16`. Nothing follows. There is one version.
+//!
+//! A recording of any length is one file: nothing is refused for its size, and
+//! memory grows only with the bytes actually read.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -19,10 +22,6 @@ use header::{Header, HeaderSegment};
 pub const CODEBOOKS: usize = 4;
 /// Every id is below this.
 pub const CODEBOOK_SIZE: u16 = 1024;
-/// Longest header, in bytes.
-pub const MAX_HEADER_BYTES: usize = 16 * 1024 * 1024;
-/// Most frames in one file, about two hours of audio.
-pub const MAX_FRAMES: usize = 1 << 20;
 
 const MAGIC: &[u8; 8] = b"FSCODEC1";
 /// Bytes of one frame in the file.
@@ -56,7 +55,7 @@ pub enum TokenError {
     Io(io::Error),
     /// Not a token file.
     Magic,
-    /// A header length of zero or above [`MAX_HEADER_BYTES`].
+    /// A header length of zero, or a header longer than the format can say.
     HeaderLength,
     /// The header is not the expected JSON.
     Header(serde_json::Error),
@@ -65,7 +64,7 @@ pub enum TokenError {
     /// No segments, an empty one, a scale that is not positive and finite, no
     /// samples, or counts that do not add up.
     Segments,
-    /// More than [`MAX_FRAMES`] frames.
+    /// More frames than fit in memory.
     TooLarge,
     /// An id outside the codebook.
     Code,
@@ -125,7 +124,6 @@ impl TokenFile {
             }
             total = total
                 .checked_add(segment.frames.len())
-                .filter(|&t| t <= MAX_FRAMES)
                 .ok_or(TokenError::TooLarge)?;
             if segment.frames.iter().flatten().any(|&c| c >= CODEBOOK_SIZE) {
                 return Err(TokenError::Code);
@@ -153,10 +151,7 @@ impl TokenFile {
             .collect();
         let header = Header::new(self.sample_count, segments, total as u64);
         let header = serde_json::to_vec(&header).map_err(TokenError::Header)?;
-        let length = u32::try_from(header.len())
-            .ok()
-            .filter(|_| header.len() <= MAX_HEADER_BYTES)
-            .ok_or(TokenError::HeaderLength)?;
+        let length = u32::try_from(header.len()).map_err(|_| TokenError::HeaderLength)?;
         out.write_all(MAGIC)?;
         out.write_all(&length.to_le_bytes())?;
         out.write_all(&header)?;
@@ -191,14 +186,15 @@ impl TokenFile {
         input.read_exact(&mut length)?;
         let length = usize::try_from(u32::from_le_bytes(length))
             .ok()
-            .filter(|&l| l > 0 && l <= MAX_HEADER_BYTES)
+            .filter(|&l| l > 0)
             .ok_or(TokenError::HeaderLength)?;
         let header: Header =
             serde_json::from_slice(&read_bytes(&mut input, length)?).map_err(TokenError::Header)?;
         let counts = header.check()?;
         let mut segments = Vec::new();
         for (count, scale) in counts {
-            let payload = read_bytes(&mut input, count * FRAME_BYTES)?;
+            let bytes = count.checked_mul(FRAME_BYTES).ok_or(TokenError::TooLarge)?;
+            let payload = read_bytes(&mut input, bytes)?;
             let mut frames = vec![[0_u16; CODEBOOKS]; count];
             for (book, column) in payload.chunks_exact(count * 2).enumerate() {
                 for (frame, pair) in frames.iter_mut().zip(column.chunks_exact(2)) {

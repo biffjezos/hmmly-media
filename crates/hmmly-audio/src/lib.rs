@@ -3,6 +3,10 @@
 //! `FMSKPCM1` upload format. The `decode` feature reads audio files, the
 //! `spectrogram` feature computes spectra.
 //!
+//! No recording is refused for its length. Long audio is worked on in pieces:
+//! decoding, resampling, framing and the upload format hold only a part of it
+//! at a time.
+//!
 //! Layouts are explicit: samples go in **interleaved**
 //! ([`Resampler::push_interleaved`]) and come out **planar** ([`Planar`]).
 
@@ -29,5 +33,3 @@ pub const MIN_SAMPLE_RATE: u32 = 8_000;
 pub const MAX_SAMPLE_RATE: u32 = 192_000;
 /// Most channels accepted.
 pub const MAX_CHANNELS: usize = 2;
-/// Longest input accepted, in seconds of source audio.
-pub const MAX_DURATION_SECONDS: u32 = 3_600;

@@ -4,20 +4,22 @@
 //! Header, little-endian: the magic `FMSKPCM1`, sample rate (`u32`), channel
 //! count (`u16`), encoding (`u16`, always 1), frames (`u64`) and payload bytes
 //! (`u64`).
+//!
+//! A file of any length is written in pieces: [`header`] with the number of
+//! frames, then [`interleave`] for each piece of the audio. The header can be
+//! made last, when the frames are counted, and put in front.
 
 use std::fmt;
 use std::io::{self, Read};
 
 use crate::mix::mean;
-use crate::{MAX_CHANNELS, MAX_DURATION_SECONDS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
+use crate::{MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
 /// How a file in this format starts.
 pub const MAGIC: &[u8; 8] = b"FMSKPCM1";
 /// Bytes before the samples.
 pub const HEADER_BYTES: usize = 32;
-/// Most bytes of samples in one file.
-pub const MAX_PAYLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-/// Most input channels [`encode`] mixes down.
+/// Most input channels [`interleave`] mixes down.
 pub const MAX_SOURCE_CHANNELS: usize = 32;
 
 const FLOAT32: u16 = 1;
@@ -40,8 +42,6 @@ pub enum PcmError {
     Channels(usize),
     /// A sample that is infinite or not a number.
     NonFinite,
-    /// Longer than [`MAX_DURATION_SECONDS`] or [`MAX_PAYLOAD_BYTES`].
-    TooLong,
 }
 
 impl fmt::Display for PcmError {
@@ -53,7 +53,6 @@ impl fmt::Display for PcmError {
             Self::SampleRate(rate) => write!(f, "sample rate {rate} Hz is not supported"),
             Self::Channels(count) => write!(f, "{count} channels are not supported"),
             Self::NonFinite => write!(f, "a sample is infinite or not a number"),
-            Self::TooLong => write!(f, "the audio is too long"),
         }
     }
 }
@@ -76,7 +75,7 @@ fn damaged(error: io::Error) -> PcmError {
     }
 }
 
-/// The payload bytes of audio within the limits.
+/// The payload bytes of audio with a supported layout.
 fn payload_bytes(rate: u32, channels: usize, frames: u64) -> Result<u64, PcmError> {
     if !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&rate) {
         return Err(PcmError::SampleRate(rate));
@@ -87,27 +86,49 @@ fn payload_bytes(rate: u32, channels: usize, frames: u64) -> Result<u64, PcmErro
     if frames == 0 {
         return Err(PcmError::Malformed);
     }
-    if frames > u64::from(rate) * u64::from(MAX_DURATION_SECONDS) {
-        return Err(PcmError::TooLong);
-    }
-    // At most 192 000 * 3600 * 2 * 4.
-    let bytes = frames * channels as u64 * 4;
-    if bytes > MAX_PAYLOAD_BYTES {
-        return Err(PcmError::TooLong);
-    }
-    Ok(bytes)
+    frames
+        .checked_mul(channels as u64 * 4)
+        .ok_or(PcmError::Malformed)
 }
 
-/// The file for decoded audio, one slice per channel. More than two channels
-/// become stereo: the even ones averaged left, the odd ones right. Samples are
-/// clamped to -1 to 1.
+/// The header of a file of `frames` frames made from audio of `source_channels`
+/// channels, of which more than two become stereo.
 ///
 /// # Errors
 ///
 /// [`PcmError::Channels`] for none or more than [`MAX_SOURCE_CHANNELS`],
-/// [`PcmError::Malformed`] for no samples or channels of unequal length,
-/// [`PcmError::SampleRate`], [`PcmError::TooLong`] or [`PcmError::NonFinite`].
-pub fn encode(sample_rate: u32, source: &[&[f32]]) -> Result<Vec<u8>, PcmError> {
+/// [`PcmError::SampleRate`], or [`PcmError::Malformed`] for no frames.
+pub fn header(
+    sample_rate: u32,
+    source_channels: usize,
+    frames: u64,
+) -> Result<[u8; HEADER_BYTES], PcmError> {
+    if !(1..=MAX_SOURCE_CHANNELS).contains(&source_channels) {
+        return Err(PcmError::Channels(source_channels));
+    }
+    let channels = source_channels.min(MAX_CHANNELS);
+    let payload = payload_bytes(sample_rate, channels, frames)?;
+    let mut out = [0; HEADER_BYTES];
+    out[..8].copy_from_slice(MAGIC);
+    out[8..12].copy_from_slice(&sample_rate.to_le_bytes());
+    out[12..14].copy_from_slice(&u16::try_from(channels).unwrap_or(u16::MAX).to_le_bytes());
+    out[14..16].copy_from_slice(&FLOAT32.to_le_bytes());
+    out[16..24].copy_from_slice(&frames.to_le_bytes());
+    out[24..].copy_from_slice(&payload.to_le_bytes());
+    Ok(out)
+}
+
+/// The sample bytes of one piece of decoded audio, one slice per channel. More
+/// than two channels become stereo: the even ones averaged left, the odd ones
+/// right. Samples are clamped to -1 to 1. How the audio is cut into pieces does
+/// not change the bytes.
+///
+/// # Errors
+///
+/// [`PcmError::Channels`] for none or more than [`MAX_SOURCE_CHANNELS`],
+/// [`PcmError::Malformed`] for channels of unequal length or
+/// [`PcmError::NonFinite`].
+pub fn interleave(source: &[&[f32]]) -> Result<Vec<u8>, PcmError> {
     if !(1..=MAX_SOURCE_CHANNELS).contains(&source.len()) {
         return Err(PcmError::Channels(source.len()));
     }
@@ -115,19 +136,11 @@ pub fn encode(sample_rate: u32, source: &[&[f32]]) -> Result<Vec<u8>, PcmError> 
     if source.iter().any(|c| c.len() != frames) {
         return Err(PcmError::Malformed);
     }
-    let channels = source.len().min(MAX_CHANNELS);
-    let payload = payload_bytes(sample_rate, channels, frames as u64)?;
     if !source.iter().copied().flatten().all(|s| s.is_finite()) {
         return Err(PcmError::NonFinite);
     }
-    let size = usize::try_from(payload).map_err(|_| PcmError::TooLong)?;
-    let mut out = Vec::with_capacity(HEADER_BYTES + size);
-    out.extend_from_slice(MAGIC);
-    out.extend(sample_rate.to_le_bytes());
-    out.extend(u16::try_from(channels).unwrap_or(u16::MAX).to_le_bytes());
-    out.extend(FLOAT32.to_le_bytes());
-    out.extend((frames as u64).to_le_bytes());
-    out.extend(payload.to_le_bytes());
+    let channels = source.len().min(MAX_CHANNELS);
+    let mut out = Vec::with_capacity(frames * channels * 4);
     for index in 0..frames {
         for channel in 0..channels {
             let group = source.iter().skip(channel).step_by(channels);
@@ -285,6 +298,13 @@ mod tests {
         Ok(samples)
     }
 
+    /// A whole file, as a caller puts it together.
+    fn encode(rate: u32, source: &[&[f32]]) -> Result<Vec<u8>, PcmError> {
+        let frames = source.first().map_or(0, |c| c.len()) as u64;
+        let head = header(rate, source.len(), frames)?;
+        Ok([&head[..], &interleave(source)?].concat())
+    }
+
     fn stereo() -> Vec<u8> {
         encode(8_000, &[&[0.25, 0.75], &[-0.5, -1.5]]).unwrap()
     }
@@ -348,7 +368,7 @@ mod tests {
         assert!(matches!(with(8, &[1, 0]), Err(PcmError::SampleRate(_))));
         assert!(matches!(with(12, &[3, 0]), Err(PcmError::Channels(3))));
         assert!(matches!(with(16, &[0; 8]), Err(PcmError::Malformed)));
-        assert!(matches!(with(16, &[0xff; 8]), Err(PcmError::TooLong)));
+        assert!(matches!(with(16, &[0xff; 8]), Err(PcmError::Malformed)));
         assert!(matches!(with(24, &[8]), Err(PcmError::Malformed)));
         assert!(matches!(
             with(32, &f32::NAN.to_le_bytes()),
@@ -357,11 +377,21 @@ mod tests {
     }
 
     #[test]
-    fn the_size_limit_holds() {
-        assert!(matches!(
-            payload_bytes(192_000, 2, 192_000 * 3_600),
-            Err(PcmError::TooLong)
-        ));
+    fn a_long_recording_is_not_refused() {
+        // Ten hours at the highest rate, far above 2 GiB.
+        let frames = 192_000 * 36_000;
+        let head = header(192_000, 2, frames).unwrap();
+        let reader = Reader::new(&head[..]).unwrap();
+        assert_eq!(reader.frames(), frames);
+    }
+
+    #[test]
+    fn pieces_give_the_same_bytes_as_the_whole() {
+        let (left, right) = ([0.1, 0.2, 0.3], [-0.1, -0.2, -0.3]);
+        let whole = interleave(&[&left, &right]).unwrap();
+        let mut pieces = interleave(&[&left[..1], &right[..1]]).unwrap();
+        pieces.extend(interleave(&[&left[1..], &right[1..]]).unwrap());
+        assert_eq!(pieces, whole);
     }
 
     #[test]

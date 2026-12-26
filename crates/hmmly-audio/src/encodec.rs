@@ -1,7 +1,7 @@
 //! Framing for the `EnCodec` 48 kHz model: one-second stereo segments with 1%
 //! overlap, each divided by its loudness.
 
-use crate::{AudioError, MAX_DURATION_SECONDS, Planar, Resampler};
+use crate::{AudioError, Planar, Resampler};
 
 /// Sample rate of the model, in Hz.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -14,7 +14,7 @@ pub const STRIDE: usize = 47_520;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frame {
     /// Start of the frame in the whole signal, in samples per channel.
-    pub offset: usize,
+    pub offset: u64,
     /// What the samples were divided by.
     pub scale: f32,
     /// Two channels of at most [`SEGMENT`] samples.
@@ -68,9 +68,7 @@ impl InputConverter {
 pub struct Framer {
     /// Input from `offset` on.
     pending: [Vec<f32>; 2],
-    offset: usize,
-    received: usize,
-    max_samples: usize,
+    offset: u64,
 }
 
 impl Default for Framer {
@@ -83,13 +81,9 @@ impl Framer {
     /// An empty framer.
     #[must_use]
     pub fn new() -> Self {
-        let seconds = usize::try_from(MAX_DURATION_SECONDS).unwrap_or(usize::MAX);
-        let rate = usize::try_from(SAMPLE_RATE).unwrap_or(usize::MAX);
         Self {
             pending: [Vec::new(), Vec::new()],
             offset: 0,
-            received: 0,
-            max_samples: seconds.saturating_mul(rate),
         }
     }
 
@@ -98,21 +92,17 @@ impl Framer {
     ///
     /// # Errors
     ///
-    /// [`AudioError::Channels`] unless the audio is stereo,
-    /// [`AudioError::TooLong`] or [`AudioError::NonFinite`].
+    /// [`AudioError::Channels`] unless the audio is stereo, or
+    /// [`AudioError::NonFinite`].
     pub fn push(&mut self, audio: &Planar) -> Result<Vec<Frame>, AudioError> {
         let (Some(left), Some(right), 2) =
             (audio.channel(0), audio.channel(1), audio.channel_count())
         else {
             return Err(AudioError::Channels(audio.channel_count()));
         };
-        if left.len() > self.max_samples - self.received {
-            return Err(AudioError::TooLong);
-        }
         if !left.iter().chain(right).all(|s| s.is_finite()) {
             return Err(AudioError::NonFinite);
         }
-        self.received += left.len();
         self.pending[0].extend_from_slice(left);
         self.pending[1].extend_from_slice(right);
         let mut frames = Vec::new();
@@ -156,7 +146,7 @@ impl Framer {
             scale,
             samples: Planar::from_valid(channels),
         };
-        self.offset += STRIDE;
+        self.offset += STRIDE as u64;
         frame
     }
 }
@@ -191,24 +181,20 @@ fn loudness(left: &[f32], right: &[f32]) -> f32 {
 /// # Errors
 ///
 /// [`AudioError::Frames`] if the frames do not form a signal made by
-/// [`Framer`], [`AudioError::Channels`], [`AudioError::TooLong`] or
+/// [`Framer`], [`AudioError::Channels`], [`AudioError::TooLarge`] or
 /// [`AudioError::NonFinite`].
 pub fn overlap_add(frames: &[Frame]) -> Result<Planar, AudioError> {
     let Some(first) = frames.first() else {
         return Ok(Planar::from_valid(vec![Vec::new(), Vec::new()]));
     };
     let width = first.samples.frames();
-    let limit = Framer::new().max_samples;
-    if frames.len() > limit.div_ceil(STRIDE) {
-        return Err(AudioError::TooLong);
-    }
     for (index, frame) in frames.iter().enumerate() {
         let length = frame.samples.frames();
         let last = index + 1 == frames.len();
         if frame.samples.channel_count() != 2 {
             return Err(AudioError::Channels(frame.samples.channel_count()));
         }
-        if frame.offset != index * STRIDE
+        if frame.offset != index as u64 * STRIDE as u64
             || length == 0
             || length > width.min(SEGMENT)
             || (!last && length < STRIDE)
@@ -219,11 +205,13 @@ pub fn overlap_add(frames: &[Frame]) -> Result<Planar, AudioError> {
             return Err(AudioError::NonFinite);
         }
     }
-    let total = frames.last().map_or(0, |f| f.offset + f.samples.frames());
+    let end = |f: &Frame| f.offset + f.samples.frames() as u64;
+    let total = frames.last().map_or(0, end);
     // A short last frame must not end before an earlier one.
-    if frames.iter().any(|f| f.offset + f.samples.frames() > total) {
+    if frames.iter().any(|f| end(f) > total) {
         return Err(AudioError::Frames);
     }
+    let total = usize::try_from(total).map_err(|_| AudioError::TooLarge)?;
     let mut blender = Blender::new(width);
     let mut out = [Vec::with_capacity(total), Vec::with_capacity(total)];
     for (index, frame) in frames.iter().enumerate() {
@@ -334,7 +322,7 @@ impl Joiner {
     /// [`AudioError::Channels`] unless the segment is stereo;
     /// [`AudioError::Frames`] if it is empty or longer than [`SEGMENT`],
     /// follows a shorter one, or ends before the segment before it;
-    /// [`AudioError::TooLong`] or [`AudioError::NonFinite`].
+    /// or [`AudioError::NonFinite`].
     pub fn push(&mut self, segment: &Planar) -> Result<Planar, AudioError> {
         if segment.channel_count() != 2 {
             return Err(AudioError::Channels(segment.channel_count()));
@@ -347,9 +335,6 @@ impl Joiner {
         };
         if self.ended || length < shortest || length > SEGMENT {
             return Err(AudioError::Frames);
-        }
-        if self.segments >= Framer::new().max_samples.div_ceil(STRIDE) {
-            return Err(AudioError::TooLong);
         }
         let scale = self.scale;
         let finite = |c| {
@@ -425,7 +410,7 @@ mod tests {
                 .collect();
             let got: Vec<(usize, usize)> = made
                 .iter()
-                .map(|f| (f.offset, f.samples.frames()))
+                .map(|f| (usize::try_from(f.offset).unwrap(), f.samples.frames()))
                 .collect();
             assert_eq!(got, expected, "length {length}");
         }
@@ -473,7 +458,7 @@ mod tests {
             scale: 2.0,
             samples: Planar::from_channels(vec![vec![value; SEGMENT]; 2]).unwrap(),
         };
-        let out = overlap_add(&[frame(0, 1.0), frame(STRIDE, 3.0)]).unwrap();
+        let out = overlap_add(&[frame(0, 1.0), frame(STRIDE as u64, 3.0)]).unwrap();
         // First overlapping sample: weights are the overlap length and 1.
         let overlap = to_f32(SEGMENT - STRIDE);
         let expected = 2.0 * (overlap + 3.0) / (overlap + 1.0);
@@ -484,9 +469,6 @@ mod tests {
     fn bad_input_is_an_error() {
         let mono = Planar::from_channels(vec![vec![0.0]]).unwrap();
         assert_eq!(Framer::new().push(&mono), Err(AudioError::Channels(1)));
-        let mut framer = Framer::new();
-        framer.max_samples = 1;
-        assert_eq!(framer.push(&signal(2)), Err(AudioError::TooLong));
         let frame = |offset| Frame {
             offset,
             scale: 1.0,
@@ -494,7 +476,7 @@ mod tests {
         };
         assert_eq!(overlap_add(&[frame(1)]), Err(AudioError::Frames));
         assert_eq!(
-            overlap_add(&[frame(0), frame(STRIDE)]),
+            overlap_add(&[frame(0), frame(STRIDE as u64)]),
             Err(AudioError::Frames)
         );
         assert_eq!(
@@ -510,7 +492,7 @@ mod tests {
         };
         let stub = Frame {
             samples: signal(1),
-            ..frame(STRIDE)
+            ..frame(STRIDE as u64)
         };
         assert_eq!(overlap_add(&[full, stub]), Err(AudioError::Frames));
         assert_eq!(overlap_add(&[]).unwrap().frames(), 0);
@@ -540,7 +522,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .map(|(i, &length)| Frame {
-                    offset: i * STRIDE,
+                    offset: (i * STRIDE) as u64,
                     scale: 0.7,
                     samples: segment(length, i),
                 })

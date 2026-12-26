@@ -62,11 +62,15 @@ fn damaged_files_are_refused() {
     let mut magic = good.clone();
     magic[0] = b'X';
     assert!(matches!(read(&magic), Err(TokenError::Magic)));
-    for length in [0, u32::MAX] {
+    let with_length = |length: u32| {
         let mut bad = good.clone();
         bad[8..12].copy_from_slice(&length.to_le_bytes());
-        assert!(matches!(read(&bad), Err(TokenError::HeaderLength)));
-    }
+        read(&bad)
+    };
+    assert!(matches!(with_length(0), Err(TokenError::HeaderLength)));
+    // A length the file does not have is an early end, and allocates nothing
+    // ahead.
+    assert!(matches!(with_length(u32::MAX), Err(TokenError::Io(_))));
     let mut ids = PAYLOAD;
     ids[3] = CODEBOOK_SIZE;
     assert!(matches!(
@@ -123,7 +127,6 @@ fn invalid_contents_are_not_written() {
     refused(|f| f.segments[0].frames.clear());
     refused(|f| f.segments[0].scale = f64::NAN);
     refused(|f| f.segments[1].frames[0][2] = CODEBOOK_SIZE);
-    refused(|f| f.segments[0].frames = vec![[0; 4]; MAX_FRAMES + 1]);
 }
 
 const TOKENS: SpecialTokens = SpecialTokens {
@@ -191,4 +194,20 @@ fn special_tokens_must_be_distinct_and_outside_the_codebook() {
         ..TOKENS
     };
     assert!(matches!(chunks(&sample(), small), Err(TokenError::Tokens)));
+}
+
+#[test]
+fn a_recording_of_many_hours_is_one_file() {
+    // Twelve hours: 150 frames and one segment per second.
+    let segment = Segment {
+        scale: 0.5,
+        frames: vec![[1; 4]; 150],
+    };
+    let file = TokenFile {
+        sample_count: 12 * 3600 * 48_000,
+        segments: vec![segment; 12 * 3600],
+    };
+    let mut bytes = Vec::new();
+    file.write(&mut bytes).unwrap();
+    assert_eq!(read(&bytes).unwrap(), file);
 }
