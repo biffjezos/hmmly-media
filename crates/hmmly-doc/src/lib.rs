@@ -28,7 +28,7 @@ pub use text::html_to_text;
 /// Why a page gave no content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DocError {
-    /// The page's address is not an absolute URL.
+    /// The page's address was given and is not an absolute URL.
     BadUrl,
     /// No main content was found.
     NoContent,
@@ -49,15 +49,16 @@ impl fmt::Display for DocError {
 impl std::error::Error for DocError {}
 
 /// The main content of a web page as HTML, without navigation, sidebars,
-/// footers and the like. `url` is the address the page came from; relative
-/// links are resolved against it.
+/// footers and the like. `url` is the address the page came from, against which
+/// relative links are resolved; without one, as for an uploaded file, they stay
+/// as they are.
 ///
 /// # Errors
 ///
 /// See [`DocError`].
-pub fn main_content_html(html: &str, url: &str) -> Result<String, DocError> {
+pub fn main_content_html(html: &str, url: Option<&str>) -> Result<String, DocError> {
     let article = catch_unwind(AssertUnwindSafe(|| {
-        let mut page = Readability::new(html, Some(url), None)?;
+        let mut page = Readability::new(html, url, None)?;
         page.parse()
     }))
     .map_err(|_| DocError::Failed)?
