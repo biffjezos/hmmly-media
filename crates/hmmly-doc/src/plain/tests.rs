@@ -30,6 +30,7 @@ fn text_keeps_its_lines() {
     assert_eq!(wrap_text("äöü äöü", 7), "äöü äöü");
 }
 
+#[cfg(feature = "document")]
 #[test]
 fn extracted_text_becomes_paragraphs() {
     let text = "  One\ntwo\u{a0} three \r\n \t\r\n\n\n Four  five\n\n  ";

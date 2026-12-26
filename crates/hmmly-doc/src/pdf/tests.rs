@@ -1,9 +1,7 @@
 //! PDF text, and files that would overflow the extraction library's stack. The
 //! refused files are run on a 1 MiB stack, the size a browser gives.
 
-#![cfg(feature = "pdf")]
-
-use hmmly_doc::pdf::{PdfError, pdf_text};
+use super::{PdfError, pdf_text};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 /// A one-page file whose page draws `content`; `change` alters it.

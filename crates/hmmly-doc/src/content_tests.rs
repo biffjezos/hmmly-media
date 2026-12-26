@@ -1,7 +1,7 @@
 //! Extraction, and pages shaped to exhaust the stack. Every call runs on a
 //! 1 MiB thread, the size a browser gives.
 
-use hmmly_doc::{DocError, html_to_text, main_content_html};
+use crate::text::{DocError, html_to_text, main_content_html};
 
 const URL: &str = "https://example.org/page";
 const WORDS: &str = "some words of text, with commas, enough to count as a paragraph of content. ";
