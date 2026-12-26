@@ -29,6 +29,7 @@ jobs:
       - run: cargo build -p hmmly-audio --features spectrogram --target wasm32-unknown-unknown --locked
       - run: cargo build -p hmmly-doc --features pdf --target wasm32-unknown-unknown --locked
       - run: cargo build -p hmmly-image --target wasm32-unknown-unknown --locked
+      - run: cargo build -p hmmly-image --features decode --target wasm32-unknown-unknown --locked
       - run: cargo build -p hmmly-image --target wasm32-unknown-unknown --target-dir target/threaded --locked
         env:
           RUSTFLAGS: "-C target-feature=+atomics,+bulk-memory"

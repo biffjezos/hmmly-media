@@ -1,14 +1,16 @@
 //! Preparing pictures for networks: [`resize`] turns RGBA frames into input
-//! planes, [`bars`] finds the black bars around a clip's picture.
+//! planes, [`bars`] finds the black bars around a clip's picture. The feature
+//! `decode` adds reading JPEG, PNG and WebP files.
 //!
 //! Buffers that do not fit their stated size, zero sizes and sizes too large to
-//! hold are errors. Nothing here reads files, starts threads or decodes image
-//! formats.
+//! hold are errors. Nothing here reads files or starts threads.
 
 use std::fmt;
 
 pub mod bars;
 mod convert;
+#[cfg(feature = "decode")]
+pub mod decode;
 pub mod resize;
 
 /// Why a picture was refused.
