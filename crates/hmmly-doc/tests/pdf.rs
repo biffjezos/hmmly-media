@@ -3,7 +3,7 @@
 
 #![cfg(feature = "pdf")]
 
-use hmmly_doc::pdf::{MAX_PDF_BYTES, PdfError, pdf_text};
+use hmmly_doc::pdf::{PdfError, pdf_text};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 /// A one-page file whose page draws `content`; `change` alters it.
@@ -77,6 +77,46 @@ fn repeated_drawing_that_would_not_end_is_refused() {
     let many = "/X Do ".repeat(20_000);
     let bytes = pdf(&many, |d, _, resources| add_form(d, resources, " "));
     assert_eq!(on_small_stack(bytes), Err(PdfError::TooComplex));
+}
+
+/// Add `count` more pages like the first.
+fn copy_page(document: &mut Document, count: usize) {
+    let (_, first) = document.get_pages().into_iter().next().unwrap();
+    let page = document.get_dictionary(first).unwrap().clone();
+    let pages = page.get(b"Parent").unwrap().as_reference().unwrap();
+    let copies: Vec<Object> = (0..count)
+        .map(|_| document.add_object(page.clone()).into())
+        .collect();
+    let node = document
+        .get_object_mut(pages)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap();
+    node.set("Count", i64::try_from(count + 1).unwrap());
+    let kids = node.get_mut(b"Kids").unwrap().as_array_mut().unwrap();
+    kids.extend(copies);
+}
+
+#[test]
+fn many_forms_spread_over_pages_are_read() {
+    let content = format!("{HELLO} {}", "/X Do ".repeat(4_000));
+    let bytes = pdf(&content, |d, _, resources| {
+        add_form(d, resources, " ");
+        copy_page(d, 3);
+    });
+    let text = on_small_stack(bytes).unwrap();
+    assert_eq!(text.matches("Hello from a PDF").count(), 4);
+}
+
+#[test]
+fn a_file_over_64_mib_is_read() {
+    let bytes = pdf(HELLO, |d, _, _| {
+        let filler = Stream::new(Dictionary::new(), vec![b' '; 65 << 20]);
+        d.add_object(filler);
+    });
+    assert!(bytes.len() > 64 << 20);
+    let text = on_small_stack(bytes).unwrap();
+    assert!(text.contains("Hello from a PDF"), "{text:?}");
 }
 
 #[test]
@@ -153,9 +193,5 @@ fn a_closing_bracket_in_a_comment_closes_nothing() {
 #[test]
 fn what_is_not_a_readable_pdf_is_an_error() {
     assert_eq!(pdf_text(b"hello"), Err(PdfError::Malformed));
-    assert_eq!(
-        pdf_text(&vec![0; MAX_PDF_BYTES + 1]),
-        Err(PdfError::TooLarge)
-    );
     assert_eq!(pdf_text(&pdf(" ", |_, _, _| {})), Err(PdfError::NoText));
 }
