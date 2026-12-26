@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Cursor};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
@@ -22,7 +22,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 
-use crate::{MAX_CHANNELS, MAX_DURATION_SECONDS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
+use crate::{MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
 /// Why a file could not be read.
 #[derive(Debug)]
@@ -39,8 +39,6 @@ pub enum DecodeError {
     Channels(usize),
     /// A sample that is infinite or not a number.
     NonFinite,
-    /// Longer than [`MAX_DURATION_SECONDS`].
-    TooLong,
 }
 
 impl fmt::Display for DecodeError {
@@ -52,7 +50,6 @@ impl fmt::Display for DecodeError {
             Self::SampleRate(rate) => write!(f, "sample rate {rate} Hz is not supported"),
             Self::Channels(count) => write!(f, "{count} channels are not supported"),
             Self::NonFinite => write!(f, "a sample is infinite or not a number"),
-            Self::TooLong => write!(f, "audio is longer than {MAX_DURATION_SECONDS} seconds"),
         }
     }
 }
@@ -90,7 +87,6 @@ pub struct Decoder {
     channels: usize,
     declared: Option<u64>,
     frames: u64,
-    max_frames: u64,
     failed: bool,
 }
 
@@ -120,13 +116,24 @@ impl Decoder {
         contained(|| Self::new(Box::new(file), &hint))
     }
 
-    /// Read audio held in memory.
+    /// Read audio from the caller's source, piece by piece: a file, bytes in a
+    /// `Cursor`, or anything that reads and seeks. `extension` is only a hint.
     ///
     /// # Errors
     ///
     /// See [`DecodeError`].
-    pub fn from_bytes(bytes: Vec<u8>) -> Result<Self, DecodeError> {
-        contained(|| Self::new(Box::new(Cursor::new(bytes)), &Hint::new()))
+    pub fn from_reader(
+        source: impl Read + Seek + Send + Sync + 'static,
+        extension: Option<&str>,
+    ) -> Result<Self, DecodeError> {
+        let mut hint = Hint::new();
+        if let Some(extension) = extension {
+            hint.with_extension(extension);
+        }
+        contained(|| {
+            let source = Source::new(source).map_err(DecodeError::Io)?;
+            Self::new(Box::new(source), &hint)
+        })
     }
 
     fn new(source: Box<dyn MediaSource>, hint: &Hint) -> Result<Self, DecodeError> {
@@ -158,11 +165,7 @@ impl Decoder {
         let codec = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(|_| DecodeError::Unsupported)?;
-        let max_frames = u64::from(rate) * u64::from(MAX_DURATION_SECONDS);
         let declared = track.num_frames;
-        if declared.is_some_and(|n| n > max_frames) {
-            return Err(DecodeError::TooLong);
-        }
         let mut decoder = Self {
             channels: params.channels.as_ref().map_or(0, Channels::count),
             track: track.id,
@@ -171,7 +174,6 @@ impl Decoder {
             rate,
             declared,
             frames: 0,
-            max_frames,
             failed: false,
         };
         if decoder.channels == 0 {
@@ -225,10 +227,7 @@ impl Decoder {
             {
                 return Err(DecodeError::Malformed);
             }
-            let frames = u64::try_from(buffer.frames()).map_err(|_| DecodeError::TooLong)?;
-            if frames > self.max_frames - self.frames {
-                return Err(DecodeError::TooLong);
-            }
+            let frames = buffer.frames() as u64;
             if frames == 0 {
                 continue;
             }
@@ -240,6 +239,43 @@ impl Decoder {
             self.frames += frames;
             return Ok(Some(samples));
         }
+    }
+}
+
+/// A caller's source as the parsers take it.
+struct Source<R> {
+    input: R,
+    len: u64,
+}
+
+impl<R: Read + Seek> Source<R> {
+    fn new(mut input: R) -> io::Result<Self> {
+        let start = input.stream_position()?;
+        let len = input.seek(SeekFrom::End(0))?;
+        input.seek(SeekFrom::Start(start))?;
+        Ok(Self { input, len })
+    }
+}
+
+impl<R: Read> Read for Source<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.input.read(buffer)
+    }
+}
+
+impl<R: Seek> Seek for Source<R> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.input.seek(to)
+    }
+}
+
+impl<R: Read + Seek + Send + Sync> MediaSource for Source<R> {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.len)
     }
 }
 

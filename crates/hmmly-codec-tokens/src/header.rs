@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CODEBOOK_SIZE, CODEBOOKS, MAX_FRAMES, TokenError, valid_scale};
+use crate::{CODEBOOK_SIZE, CODEBOOKS, TokenError, valid_scale};
 
 const CODEC_ID: &str = "facebook/encodec_48khz";
 const CODEC_PACKAGE: &str = "hmmly-ml";
@@ -97,10 +97,7 @@ impl Header {
                 return Err(TokenError::Segments);
             }
             let count = usize::try_from(segment.frame_count).map_err(|_| TokenError::TooLarge)?;
-            total = total
-                .checked_add(count)
-                .filter(|&t| t <= MAX_FRAMES)
-                .ok_or(TokenError::TooLarge)?;
+            total = total.checked_add(count).ok_or(TokenError::TooLarge)?;
             counts.push((count, segment.scale));
         }
         if total as u64 != self.token_frame_count {

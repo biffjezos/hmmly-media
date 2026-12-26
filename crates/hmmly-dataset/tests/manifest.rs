@@ -60,7 +60,7 @@ fn every_rule_refuses() {
         "Duplicate dataset item ID",
     );
     refused(|m| m.items[0].audio_sha256 = "no".into(), "SHA-256");
-    refused(|m| m.items[0].duration_ms = 3_600_001, "duration");
+    refused(|m| m.items[0].duration_ms = 0, "duration");
     refused(|m| m.items[0].sample_rate = 7_999, "sample rate");
     refused(|m| m.items[0].channels = 3, "channel count");
     refused(|m| m.items[0].provenance.clear(), "provenance");

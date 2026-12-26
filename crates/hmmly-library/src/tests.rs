@@ -123,7 +123,7 @@ fn claimed_sizes_are_bounded() {
     assert!(Stored::read(&vec![b' '; MAX_METADATA_BYTES + 1]).is_err());
     let huge = Metadata {
         entry: entry('a', "v1"),
-        tokens_len: MAX_TOKEN_BYTES + 1,
+        tokens_len: u64::MAX,
         tokens_sha256: "0".repeat(64),
     };
     let huge = serde_json::to_vec(&huge).unwrap();

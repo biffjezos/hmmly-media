@@ -17,7 +17,7 @@ const ROUNDS: usize = 2_000;
 const FRAMES: usize = 8_820;
 
 fn decode(bytes: Vec<u8>) -> Result<Vec<f32>, DecodeError> {
-    let mut decoder = Decoder::from_bytes(bytes)?;
+    let mut decoder = Decoder::from_reader(std::io::Cursor::new(bytes), None)?;
     assert!((1..=2).contains(&decoder.channels()));
     let mut all = Vec::new();
     while let Some(chunk) = decoder.next_chunk()? {

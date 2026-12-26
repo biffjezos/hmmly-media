@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fmt::Write as _;
 
-use hmmly_codec_tokens::{CODEBOOKS, MAX_FRAMES, TokenError, TokenFile};
+use hmmly_codec_tokens::{TokenError, TokenFile};
 use hmmly_dataset::{DatasetItem, DatasetSplit};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -43,10 +43,6 @@ pub const MAX_HEADER_BYTES: usize = 12 + MAX_NAME_BYTES;
 pub const MAX_METADATA_BYTES: usize = 64 * 1024;
 /// Longest preprocessing version, in bytes.
 pub const MAX_PREPROCESSING_BYTES: usize = 128;
-/// Longest token file of one record, in bytes.
-pub const MAX_TOKEN_BYTES: u64 =
-    (12 + hmmly_codec_tokens::MAX_HEADER_BYTES + MAX_FRAMES * CODEBOOKS * 2) as u64;
-
 /// Why something was refused.
 #[derive(Debug)]
 pub enum LibraryError {
@@ -59,7 +55,7 @@ pub enum LibraryError {
     /// Metadata that is too long, not the expected JSON, or holds a value that
     /// is not allowed.
     Metadata,
-    /// Tokens longer than [`MAX_TOKEN_BYTES`].
+    /// A token length that no file can have.
     TooLarge,
     /// Tokens that do not have the length or digest the metadata says.
     Digest,
@@ -177,7 +173,11 @@ impl Stored {
         if !is_sha256(&metadata.tokens_sha256) {
             return Err(LibraryError::Metadata);
         }
-        if metadata.tokens_len > MAX_TOKEN_BYTES {
+        if metadata
+            .tokens_len
+            .checked_add(4 + bytes.len() as u64)
+            .is_none()
+        {
             return Err(LibraryError::TooLarge);
         }
         Ok(Self {
@@ -277,8 +277,7 @@ pub fn metadata_len(start: [u8; 4]) -> Result<usize, LibraryError> {
 ///
 /// # Errors
 ///
-/// [`LibraryError::Metadata`], [`LibraryError::TooLarge`] or
-/// [`LibraryError::Tokens`].
+/// [`LibraryError::Metadata`] or [`LibraryError::Tokens`].
 pub fn record(entry: &Entry, tokens: &TokenFile) -> Result<Vec<u8>, LibraryError> {
     check(entry)?;
     let mut file = Vec::new();
@@ -288,9 +287,6 @@ pub fn record(entry: &Entry, tokens: &TokenFile) -> Result<Vec<u8>, LibraryError
         tokens_len: file.len() as u64,
         tokens_sha256: sha256(&file),
     };
-    if metadata.tokens_len > MAX_TOKEN_BYTES {
-        return Err(LibraryError::TooLarge);
-    }
     let metadata = serde_json::to_vec(&metadata).map_err(|_| LibraryError::Metadata)?;
     let length = u32::try_from(metadata.len())
         .ok()

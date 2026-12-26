@@ -79,7 +79,7 @@ pub fn chunks(file: &TokenFile, tokens: SpecialTokens) -> Result<Vec<Chunk>, Tok
         spans.push((flat.len(), segment.frames.len(), segment.scale));
         flat.extend_from_slice(&segment.frames);
     }
-    // Frame positions are at most `MAX_FRAMES`.
+    // A position above `u32::MAX` is more audio than any file holds.
     let narrow = |n: usize| u32::try_from(n).map_err(|_| TokenError::TooLarge);
     let mut out = Vec::with_capacity(total.div_ceil(FRAMES_PER_CHUNK));
     // The first span that can still reach into a chunk.

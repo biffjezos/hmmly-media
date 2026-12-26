@@ -1,9 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::filter::Filter;
-use crate::{
-    AudioError, MAX_CHANNELS, MAX_DURATION_SECONDS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, Planar,
-};
+use crate::{AudioError, MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, Planar};
 
 /// Input frames taken in before output is produced, to bound the buffer.
 const BLOCK_FRAMES: usize = 4096;
@@ -27,7 +25,6 @@ pub struct Resampler {
     base: u64,
     received: u64,
     produced: u64,
-    max_frames: u64,
 }
 
 impl Resampler {
@@ -55,7 +52,6 @@ impl Resampler {
             base: 0,
             received: 0,
             produced: 0,
-            max_frames: u64::from(source) * u64::from(MAX_DURATION_SECONDS),
         })
     }
 
@@ -64,16 +60,11 @@ impl Resampler {
     ///
     /// # Errors
     ///
-    /// [`AudioError::PartialFrame`], [`AudioError::NonFinite`] or
-    /// [`AudioError::TooLong`].
+    /// [`AudioError::PartialFrame`] or [`AudioError::NonFinite`].
     pub fn push_interleaved(&mut self, samples: &[f32]) -> Result<Planar, AudioError> {
         let channels = self.buffer.len();
         if !samples.len().is_multiple_of(channels) {
             return Err(AudioError::PartialFrame);
-        }
-        let frames = u64::try_from(samples.len() / channels).map_err(|_| AudioError::TooLong)?;
-        if frames > self.max_frames - self.received {
-            return Err(AudioError::TooLong);
         }
         if !samples.iter().all(|s| s.is_finite()) {
             return Err(AudioError::NonFinite);
@@ -305,9 +296,5 @@ mod tests {
         for bad in [f32::NAN, f32::INFINITY] {
             assert_eq!(r.push_interleaved(&[0.0, bad]), Err(AudioError::NonFinite));
         }
-        r.max_frames = 2;
-        assert_eq!(r.push_interleaved(&[0.0; 6]), Err(AudioError::TooLong));
-        assert_eq!(r.push_interleaved(&[0.0; 4]).unwrap().frames(), 2);
-        assert_eq!(r.push_interleaved(&[0.0; 2]), Err(AudioError::TooLong));
     }
 }

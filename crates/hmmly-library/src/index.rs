@@ -79,16 +79,19 @@ impl Index {
             return Err(LibraryError::Duplicate);
         }
         let metadata_bytes = self.metadata_bytes + stored.metadata_len;
-        if self.records.len() >= MAX_RECORDS || metadata_bytes > MAX_INDEX_BYTES {
+        let end = self.end.checked_add(stored.record_len());
+        let Some(end) =
+            end.filter(|_| self.records.len() < MAX_RECORDS && metadata_bytes <= MAX_INDEX_BYTES)
+        else {
             return Err(LibraryError::Full);
-        }
+        };
         self.metadata_bytes = metadata_bytes;
         self.sources
             .entry(entry.source_sha256.clone())
             .or_default()
             .push(entry.preprocessing.clone());
         let offset = self.end;
-        self.end += stored.record_len();
+        self.end = end;
         self.records.push(Placed { stored, offset });
         Ok(())
     }
