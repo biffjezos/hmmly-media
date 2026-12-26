@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hmmly-audio", "crates/hmmly-codec-tokens", "crates/hmmly-corpus", "crates/hmmly-dataset", "crates/hmmly-doc", "crates/hmmly-docfile", "crates/hmmly-image", "crates/hmmly-wire", "crates/hmmly-pairs", "crates/hmmly-instruct", "crates/hmmly-pseudorandom", "crates/hmmly-text", "crates/hmmly-tokenizer"]
+members = ["crates/hmmly-audio", "crates/hmmly-codec-tokens", "crates/hmmly-corpus", "crates/hmmly-dataset", "crates/hmmly-doc", "crates/hmmly-docfile", "crates/hmmly-image", "crates/hmmly-library", "crates/hmmly-wire", "crates/hmmly-pairs", "crates/hmmly-instruct", "crates/hmmly-pseudorandom", "crates/hmmly-text", "crates/hmmly-tokenizer"]
 # Third-party code with its own lints; see vendor/dom_smoothie/VENDORED.md.
 exclude = ["vendor"]
 
@@ -18,6 +18,8 @@ missing_docs = "deny"
 pedantic = { level = "deny", priority = -1 }
 
 [workspace.dependencies]
+hmmly-dataset = { path = "crates/hmmly-dataset" }
+hmmly-codec-tokens = { path = "crates/hmmly-codec-tokens" }
 lopdf = { version = "0.42", default-features = false, features = ["wasm_js"] }
 pdf-extract = "0.12.1"
 encoding_rs = "0.8.44"

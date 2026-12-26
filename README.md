@@ -14,6 +14,7 @@ resampling and codecs, document extraction, later video. Models live in
 | `hmmly-doc` | document type detection and plain text preparation; a whole document (PDF, web page, text in any character set) as plain text (feature `document`) |
 | `hmmly-docfile` | URL lists and saved training documents |
 | `hmmly-image` | pictures: area resize, network input planes, black bars; feature `decode`: JPEG, PNG, WebP |
+| `hmmly-library` | a file of preprocessed recordings (metadata and codec tokens): write, load piece by piece, check what is already in it |
 | `hmmly-wire` | byte formats between a page and its compute server |
 | `hmmly-pairs` | training pairs of the cleaning network: ring, held-out split, crops, batches |
 | `hmmly-instruct` | instruction format for training and prompting, examples from text |
