@@ -1,4 +1,12 @@
-//! Reading WAV, FLAC, MP3 and Ogg Vorbis audio, packet by packet.
+//! Reading WAV, FLAC, MP3, Ogg Vorbis and AAC audio, packet by packet. AAC
+//! comes on its own or in MP4 files (`.m4a`, `.mp4`), whose other tracks are
+//! passed over.
+//!
+//! AAC is read in its low-complexity profile: HE-AAC that says so is refused,
+//! and HE-AAC that does not is read without its high band. The samples an AAC
+//! encoder adds before and after the audio are not removed, so there are a few
+//! thousand frames more than the original had. A cut-off `.aac` stream has no
+//! length to miss and reads as shorter audio.
 //!
 //! Anything unexpected is an error: a damaged packet, a stream that changes its
 //! layout, or fewer frames than the file declares.

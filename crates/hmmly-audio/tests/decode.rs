@@ -10,6 +10,13 @@ const FILES: [(&str, &[u8]); 4] = [
     ("ogg", include_bytes!("data/tone.ogg")),
 ];
 
+/// The same tone as AAC: in MP4, in MP4 behind a video track, and on its own.
+const AAC: [(&str, &[u8]); 3] = [
+    ("m4a", include_bytes!("data/tone.m4a")),
+    ("mp4", include_bytes!("data/tone.mp4")),
+    ("aac", include_bytes!("data/tone.aac")),
+];
+
 /// Damaged copies tried per format.
 const ROUNDS: usize = 2_000;
 
@@ -37,8 +44,25 @@ fn every_format_decodes_to_the_whole_tone() {
 }
 
 #[test]
+fn aac_decodes_to_the_tone_and_its_padding() {
+    for (name, bytes) in AAC {
+        let samples = decode(bytes.to_vec()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Whole blocks of 1024 frames around the audio.
+        let frames = samples.len() / 2;
+        assert_eq!(samples.len() % (1024 * 2), 0, "{name}");
+        assert!(
+            (FRAMES..FRAMES + 4096).contains(&frames),
+            "{name}: {frames}"
+        );
+        let peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        assert!((0.05..0.2).contains(&peak), "{name}: peak {peak}");
+    }
+}
+
+#[test]
 fn a_file_cut_in_half_is_an_error() {
-    for (name, bytes) in FILES {
+    // A bare AAC stream does not say how long it is.
+    for (name, bytes) in FILES.into_iter().chain([AAC[0], AAC[1]]) {
         let cut = bytes[..bytes.len() / 2].to_vec();
         assert!(decode(cut).is_err(), "{name}");
     }
@@ -53,7 +77,7 @@ fn damaged_bytes_never_panic() {
         state ^= state << 5;
         usize::try_from(state).unwrap() % below
     };
-    for (_, bytes) in FILES {
+    for (_, bytes) in FILES.into_iter().chain(AAC) {
         for round in 0..ROUNDS {
             let mut damaged = bytes.to_vec();
             // Half the rounds hit the headers.
