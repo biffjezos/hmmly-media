@@ -10,7 +10,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Reading WAV, FLAC, MP3 and Ogg Vorbis files. Pulls in MPL-2.0 `symphonia`.
+# Reading WAV, FLAC, MP3, Ogg Vorbis and AAC (also in MP4) files. Pulls in
+# MPL-2.0 `symphonia`.
 decode = ["dep:symphonia"]
 # Magnitude spectra of a signal. Pulls in `rustfft`.
 spectrogram = ["dep:rustfft"]

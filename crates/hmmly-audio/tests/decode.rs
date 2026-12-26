@@ -10,6 +10,13 @@ const FILES: [(&str, &[u8]); 4] = [
     ("ogg", include_bytes!("data/tone.ogg")),
 ];
 
+/// The same tone as AAC: in MP4, in MP4 behind a video track, and on its own.
+const AAC: [(&str, &[u8]); 3] = [
+    ("m4a", include_bytes!("data/tone.m4a")),
+    ("mp4", include_bytes!("data/tone.mp4")),
+    ("aac", include_bytes!("data/tone.aac")),
+];
+
 /// Damaged copies tried per format.
 const ROUNDS: usize = 2_000;
 
@@ -37,8 +44,55 @@ fn every_format_decodes_to_the_whole_tone() {
 }
 
 #[test]
+fn aac_decodes_to_the_tone_and_its_padding() {
+    for (name, bytes) in AAC {
+        let samples = decode(bytes.to_vec()).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Whole blocks of 1024 frames around the audio.
+        let frames = samples.len() / 2;
+        assert_eq!(samples.len() % (1024 * 2), 0, "{name}");
+        assert!(
+            (FRAMES..FRAMES + 4096).contains(&frames),
+            "{name}: {frames}"
+        );
+        let peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        assert!((0.05..0.2).contains(&peak), "{name}: peak {peak}");
+    }
+}
+
+#[test]
+fn what_is_not_read_is_named() {
+    let refused: [(&str, &[u8], &str); 4] = [
+        // Says that it is HE-AAC.
+        ("he", include_bytes!("data/he.m4a"), "HE-AAC"),
+        ("ogg", include_bytes!("data/opus.ogg"), "Opus"),
+        ("mp4", include_bytes!("data/opus.mp4"), "Opus"),
+        ("webm", include_bytes!("data/opus.webm"), "WebM"),
+    ];
+    for (name, bytes, named) in refused {
+        let error = decode(bytes.to_vec()).unwrap_err().to_string();
+        assert!(error.contains(named), "{name}: {error}");
+    }
+}
+
+/// AAC at 22.05 kHz may be HE-AAC that does not say so: it is read, and the
+/// caller is told.
+#[test]
+fn low_rate_aac_is_read_and_marked() {
+    let open = |bytes: &[u8]| Decoder::from_reader(std::io::Cursor::new(bytes.to_vec()), None);
+    let low = include_bytes!("data/low.m4a");
+    let decoder = open(low).unwrap();
+    assert!(decoder.may_be_he_aac());
+    assert_eq!(decoder.sample_rate(), 22_050);
+    assert!(!decode(low.to_vec()).unwrap().is_empty());
+    for (name, bytes) in AAC.into_iter().chain(FILES) {
+        assert!(!open(bytes).unwrap().may_be_he_aac(), "{name}");
+    }
+}
+
+#[test]
 fn a_file_cut_in_half_is_an_error() {
-    for (name, bytes) in FILES {
+    // A bare AAC stream does not say how long it is.
+    for (name, bytes) in FILES.into_iter().chain([AAC[0], AAC[1]]) {
         let cut = bytes[..bytes.len() / 2].to_vec();
         assert!(decode(cut).is_err(), "{name}");
     }
@@ -53,7 +107,7 @@ fn damaged_bytes_never_panic() {
         state ^= state << 5;
         usize::try_from(state).unwrap() % below
     };
-    for (_, bytes) in FILES {
+    for (_, bytes) in FILES.into_iter().chain(AAC) {
         for round in 0..ROUNDS {
             let mut damaged = bytes.to_vec();
             // Half the rounds hit the headers.
