@@ -10,7 +10,7 @@ const WORDS: &str = "some words of text, with commas, enough to count as a parag
 fn extract(html: String) -> (Result<String, DocError>, Result<String, DocError>) {
     std::thread::Builder::new()
         .stack_size(1 << 20)
-        .spawn(move || (main_content_html(&html, URL), html_to_text(&html, 0)))
+        .spawn(move || (main_content_html(&html, Some(URL)), html_to_text(&html, 0)))
         .unwrap()
         .join()
         .unwrap()
@@ -27,6 +27,12 @@ fn page_chrome_is_dropped_and_the_article_kept() {
          <article><h1>The Cave</h1><p>{p}</p><p>{p}</p><p>{p}</p><p>{p} <a href='b'>more</a></p>\
          </article><footer>COPYRIGHT FOOTER TEXT</footer></body></html>",
         p = paragraph.repeat(3)
+    );
+    let without_address = main_content_html(&html, None).unwrap();
+    assert!(without_address.contains("allegory of the cave"));
+    assert!(
+        without_address.contains("href=\"b\""),
+        "got: {without_address}"
     );
     let (content, _) = extract(html);
     let content = content.unwrap();
@@ -105,7 +111,7 @@ fn pages_that_were_too_large_before_are_read() {
 fn what_gives_no_content_says_why() {
     assert_eq!(extract(String::new()).0, Err(DocError::NoContent));
     assert_eq!(
-        main_content_html("<p>x</p>", "not a url"),
+        main_content_html("<p>x</p>", Some("not a url")),
         Err(DocError::BadUrl)
     );
 }
