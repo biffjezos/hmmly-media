@@ -1,4 +1,4 @@
-use hmmly_random::RandomSource;
+use hmmly_random::{RandomSource, SeededSource};
 use hmmly_tokenizer::{BASE_VOCAB_SIZE, BOS, STORY, TASK, TokenizerKind, TrainOptions};
 
 use super::*;
@@ -588,29 +588,63 @@ fn per_source_stats_stay_aligned_when_a_source_is_too_small_to_hold_out() {
     assert!(by_id("c").held_out_tokens > 0);
 }
 
-#[test]
-fn stored_progress_resumes_the_pass() {
+/// One source of single bytes, so that a window names its own place.
+fn printable() -> Corpus {
     let text: String = (0x21u8..=0x7E_u8).map(char::from).collect();
-    let fresh = || {
-        let mut c = Corpus::new();
-        c.upsert("a", &text, false).unwrap();
-        c.set_boundary_sample_rate(0.0);
-        c
-    };
-    let mut first = fresh();
-    let mut random = TestRandom::new(5);
-    let mut seen = std::collections::HashSet::new();
-    for _ in 0..4 {
-        seen.insert(first.sample_batch(1, 8, &mut random).unwrap().inputs);
+    let mut c = Corpus::new();
+    c.upsert("a", &text, false).unwrap();
+    c.set_boundary_sample_rate(0.0);
+    c
+}
+
+/// The order scriptonait's `WindowCursor` draws a pass in: a shuffle seeded
+/// with FNV-1a of the source id, xor the pass number.
+fn app_order(id: &str, epoch: u32, slots: usize) -> Vec<usize> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in id.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    let remaining = first.window_progress("a").unwrap().to_vec();
-    let mut second = fresh();
-    second.set_window_progress("a", 8, &remaining).unwrap();
-    for _ in 0..remaining.len() {
-        let inputs = second.sample_batch(1, 8, &mut random).unwrap().inputs;
-        assert!(
-            seen.insert(inputs),
-            "a window came again before the pass ended"
+    let mut random = TestRandom::from_seed(hash ^ u64::from(epoch));
+    let mut order: Vec<usize> = (0..slots).collect();
+    for i in (1..order.len()).rev() {
+        let j = random.below(i + 1).unwrap();
+        order.swap(i, j);
+    }
+    order
+}
+
+#[test]
+fn windows_are_drawn_in_the_order_the_app_draws_them() {
+    let mut c = printable();
+    let mut random = TestRandom::new(5);
+    c.rebuild_flat_if_needed();
+    let windows = (c.training_tokens() - 9) / 8 + 1;
+    for epoch in 0..3 {
+        for slot in app_order("a", epoch, windows) {
+            let expected = c.flat_cache[slot * 8..slot * 8 + 8].to_vec();
+            let inputs = c.sample_batch(1, 8, &mut random).unwrap().inputs;
+            assert_eq!(inputs, expected, "pass {epoch}");
+        }
+    }
+}
+
+#[test]
+fn a_stored_pair_resumes_at_the_same_window() {
+    let mut first = printable();
+    let mut random = TestRandom::new(5);
+    for _ in 0..16 {
+        first.sample_batch(1, 8, &mut random).unwrap();
+    }
+    let (epoch, cursor) = first.window_progress("a").unwrap();
+    let mut second = printable();
+    second.set_window_progress("a", 8, epoch, cursor).unwrap();
+    assert_eq!(second.window_progress("a"), Some((epoch, cursor)));
+    let mut other = TestRandom::new(99);
+    for _ in 0..30 {
+        assert_eq!(
+            second.sample_batch(1, 8, &mut other).unwrap().inputs,
+            first.sample_batch(1, 8, &mut random).unwrap().inputs
         );
     }
 }
@@ -619,32 +653,26 @@ fn stored_progress_resumes_the_pass() {
 fn stored_progress_is_checked() {
     let mut c = Corpus::new();
     c.upsert("a", &"a".repeat(100), false).unwrap();
-    let windows = (c.training_tokens() - 9) / 8 + 1;
+    let windows = u32::try_from((c.training_tokens() - 9) / 8 + 1).unwrap();
     assert_eq!(
-        c.set_window_progress("b", 8, &[]),
+        c.set_window_progress("b", 8, 0, 0),
         Err(ProgressError::UnknownSource)
     );
-    for bad in [
-        vec![windows],
-        vec![0, 0],
-        vec![usize::MAX],
-        (0..=windows).collect(),
-    ] {
+    for cursor in [windows + 1, u32::MAX] {
         assert_eq!(
-            c.set_window_progress("a", 8, &bad),
-            Err(ProgressError::InvalidSlots),
-            "{bad:?}"
+            c.set_window_progress("a", 8, 0, cursor),
+            Err(ProgressError::InvalidCursor)
         );
     }
     for context_len in [0, 1_000, usize::MAX] {
         assert_eq!(
-            c.set_window_progress("a", context_len, &[0]),
-            Err(ProgressError::InvalidSlots)
+            c.set_window_progress("a", context_len, 0, 1),
+            Err(ProgressError::InvalidCursor)
         );
     }
     assert!(c.window_progress("a").is_none());
-    c.set_window_progress("a", 8, &[windows - 1, 0]).unwrap();
-    assert_eq!(c.window_progress("a"), Some(&[windows - 1, 0][..]));
+    c.set_window_progress("a", 8, u32::MAX, windows).unwrap();
+    assert_eq!(c.window_progress("a"), Some((u32::MAX, windows)));
 }
 
 #[test]
@@ -656,6 +684,11 @@ fn huge_requests_and_bad_draws_do_not_panic() {
         }
         fn unit(&mut self) -> f32 {
             f32::NAN
+        }
+    }
+    impl SeededSource for Wild {
+        fn from_seed(_: u64) -> Self {
+            Wild
         }
     }
     let mut c = Corpus::new();

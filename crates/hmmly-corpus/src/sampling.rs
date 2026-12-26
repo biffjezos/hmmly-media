@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use hmmly_instruct::request_for_text;
-use hmmly_random::RandomSource;
+use hmmly_random::{RandomSource, SeededSource};
 use hmmly_tokenizer::BOS;
 
 use crate::{Corpus, SourceBalance};
@@ -42,42 +42,65 @@ pub struct BatchDraw {
 pub enum ProgressError {
     /// No source with this id.
     UnknownSource,
-    /// More slots than the source has windows, a slot out of range or a slot
-    /// listed twice.
-    InvalidSlots,
+    /// A position beyond the windows the source has.
+    InvalidCursor,
 }
 
 impl fmt::Display for ProgressError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownSource => write!(f, "no source with this id"),
-            Self::InvalidSlots => write!(f, "the stored window list does not fit the source"),
+            Self::InvalidCursor => write!(f, "the stored position does not fit the source"),
         }
     }
 }
 
 impl std::error::Error for ProgressError {}
 
-/// One source's shuffled pass over its windows.
+/// One source's shuffled pass over its windows. The order is rebuilt from the
+/// source's id and the pass number, so only those two places are worth storing.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct WindowCursor {
     /// Windows the source had when the pass started.
-    slots: usize,
-    /// Slots still to draw, the next one last.
-    remaining: Vec<usize>,
+    slots: u32,
+    /// Passes finished.
+    epoch: u32,
+    /// Windows drawn in this pass.
+    cursor: u32,
+    /// Window of each position in this pass; empty until needed.
+    order: Vec<u32>,
 }
 
 impl WindowCursor {
-    /// The next slot, starting a newly shuffled pass when this one is used up
-    /// or the source has changed size.
-    fn next(&mut self, slots: usize, random: &mut dyn RandomSource) -> usize {
-        if self.slots != slots || self.remaining.is_empty() {
+    /// The next slot of `id`, starting the next pass when this one is used up,
+    /// and this one again when the source has changed size.
+    fn next<R: SeededSource>(&mut self, id: &str, slots: u32) -> u32 {
+        if self.slots != slots || self.cursor >= self.slots {
+            if self.slots != 0 && self.cursor >= self.slots {
+                self.epoch = self.epoch.wrapping_add(1);
+            }
             self.slots = slots;
-            self.remaining = (0..slots).collect();
-            shuffle(&mut self.remaining, random);
+            self.cursor = 0;
+            self.order.clear();
         }
-        self.remaining.pop().unwrap_or(0)
+        if self.order.is_empty() {
+            self.order = (0..slots).collect();
+            let mut random = R::from_seed(fnv1a(id.as_bytes()) ^ u64::from(self.epoch));
+            shuffle(&mut self.order, &mut random);
+        }
+        let slot = usize::try_from(self.cursor)
+            .ok()
+            .and_then(|at| self.order.get(at));
+        self.cursor = self.cursor.saturating_add(1);
+        slot.copied().unwrap_or(0)
     }
+}
+
+/// FNV-1a, for a seed that stays the same for a source's id.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
 }
 
 /// A draw below `n`, kept in range whatever the source returns.
@@ -167,11 +190,15 @@ impl Corpus {
 
     /// Draw a training batch. A share of the windows
     /// ([`Corpus::set_boundary_sample_rate`]) is a source's opening.
-    pub fn sample_batch(
+    ///
+    /// `random` makes the draws. The order of each source's windows comes from
+    /// a source of the same type seeded with its id and pass number, so that a
+    /// stored position means the same windows later.
+    pub fn sample_batch<R: SeededSource>(
         &mut self,
         batch_size: usize,
         context_len: usize,
-        random: &mut dyn RandomSource,
+        random: &mut R,
     ) -> Option<Batch> {
         self.rebuild_flat_if_needed();
         if context_len == 0 {
@@ -195,10 +222,9 @@ impl Corpus {
             let slot = if random.unit() < self.boundary_sample_rate {
                 0
             } else {
-                self.window_cursors
-                    .entry(id.clone())
-                    .or_default()
-                    .next(slots, random)
+                let slots = u32::try_from(slots).unwrap_or(u32::MAX);
+                let cursor = self.window_cursors.entry(id.clone()).or_default();
+                usize::try_from(cursor.next::<R>(&id, slots)).unwrap_or(0)
             };
             let start = base + slot * context_len;
             let Some(body) = self.flat_cache.get(start..=start + context_len) else {
@@ -312,15 +338,16 @@ impl Corpus {
         &self.last_batch_draws
     }
 
-    /// The slots a source still has to draw in its current pass, the next one
-    /// last; `None` before its first draw. Store it to resume the pass later.
+    /// A source's place in its passes as `(epoch, cursor)`: passes finished and
+    /// windows drawn in the current one. `None` before its first draw. Store
+    /// it to resume the pass later.
     #[must_use]
-    pub fn window_progress(&self, id: &str) -> Option<&[usize]> {
-        self.window_cursors.get(id).map(|c| c.remaining.as_slice())
+    pub fn window_progress(&self, id: &str) -> Option<(u32, u32)> {
+        self.window_cursors.get(id).map(|c| (c.epoch, c.cursor))
     }
 
-    /// Resume a pass from [`Corpus::window_progress`] for windows of
-    /// `context_len` tokens. The list is checked before anything is stored.
+    /// Resume from [`Corpus::window_progress`] for windows of `context_len`
+    /// tokens. The position is checked before anything is stored.
     ///
     /// # Errors
     ///
@@ -329,7 +356,8 @@ impl Corpus {
         &mut self,
         id: &str,
         context_len: usize,
-        remaining: &[usize],
+        epoch: u32,
+        cursor: u32,
     ) -> Result<(), ProgressError> {
         if !self.sources.contains_key(id) {
             return Err(ProgressError::UnknownSource);
@@ -344,23 +372,19 @@ impl Corpus {
                 if context_len == 0 || len <= context_len {
                     0
                 } else {
-                    window_count(len, context_len)
+                    u32::try_from(window_count(len, context_len)).unwrap_or(u32::MAX)
                 }
             });
-        if remaining.len() > slots || remaining.iter().any(|&slot| slot >= slots) {
-            return Err(ProgressError::InvalidSlots);
-        }
-        let mut listed = vec![false; slots];
-        for &slot in remaining {
-            if std::mem::replace(&mut listed[slot], true) {
-                return Err(ProgressError::InvalidSlots);
-            }
+        if cursor > slots {
+            return Err(ProgressError::InvalidCursor);
         }
         self.window_cursors.insert(
             id.to_string(),
             WindowCursor {
                 slots,
-                remaining: remaining.to_vec(),
+                epoch,
+                cursor,
+                order: Vec::new(),
             },
         );
         Ok(())
