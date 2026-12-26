@@ -40,7 +40,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use hmmly_random::RandomSource;
+use hmmly_pseudorandom::RandomSource;
 
 mod bpe;
 mod pretokenize;
@@ -242,7 +242,7 @@ pub(crate) mod test_support {
         }
     }
 
-    impl hmmly_random::RandomSource for Scripted {
+    impl hmmly_pseudorandom::RandomSource for Scripted {
         fn below(&mut self, n: usize) -> Option<usize> {
             self.next.checked_rem(n)
         }

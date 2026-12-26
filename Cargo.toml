@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/hmmly-audio", "crates/hmmly-codec-tokens", "crates/hmmly-corpus", "crates/hmmly-dataset", "crates/hmmly-doc", "crates/hmmly-docfile", "crates/hmmly-image", "crates/hmmly-wire", "crates/hmmly-pairs", "crates/hmmly-instruct", "crates/hmmly-random", "crates/hmmly-text", "crates/hmmly-tokenizer"]
+members = ["crates/hmmly-audio", "crates/hmmly-codec-tokens", "crates/hmmly-corpus", "crates/hmmly-dataset", "crates/hmmly-doc", "crates/hmmly-docfile", "crates/hmmly-image", "crates/hmmly-wire", "crates/hmmly-pairs", "crates/hmmly-instruct", "crates/hmmly-pseudorandom", "crates/hmmly-text", "crates/hmmly-tokenizer"]
 # Third-party code with its own lints; see vendor/dom_smoothie/VENDORED.md.
 exclude = ["vendor"]
 
@@ -30,7 +30,7 @@ zune-jpeg = "0.5"
 symphonia = { version = "0.6.1", default-features = false, features = ["flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
 rustfft = "6.2"
 hmmly-wire = { path = "crates/hmmly-wire" }
-hmmly-random = { path = "crates/hmmly-random" }
+hmmly-pseudorandom = { path = "crates/hmmly-pseudorandom" }
 hmmly-tokenizer = { path = "crates/hmmly-tokenizer" }
 hmmly-text = { path = "crates/hmmly-text" }
 hmmly-instruct = { path = "crates/hmmly-instruct" }

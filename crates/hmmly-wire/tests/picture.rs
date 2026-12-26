@@ -1,6 +1,6 @@
 //! `FSDP` pictures.
 
-use hmmly_random::Rng;
+use hmmly_pseudorandom::PseudoRandom;
 use hmmly_wire::picture::{Kind, Mode, decode_all, decode_one, encode};
 use miniz_oxide::deflate::compress_to_vec;
 
@@ -37,7 +37,7 @@ fn grey_pictures_are_exact_at_any_size() {
 #[test]
 fn lossless_mode_returns_every_byte() {
     // noise, hard colour edges and every value 0..=255 in every channel: not one byte may change
-    let mut rng = Rng::seed_from_u64(12345);
+    let mut rng = PseudoRandom::seed_from_u64(12345);
     let mut rnd = || rng.next_u64().to_le_bytes()[7];
     for (w, h) in [(1, 1), (3, 5), (64, 48), (131, 77)] {
         let noise: Vec<u8> = (0..w * h * 3).map(|_| rnd()).collect();

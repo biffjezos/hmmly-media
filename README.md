@@ -9,7 +9,7 @@ resampling and codecs, document extraction, later video. Models live in
 | `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, the `FMSKPCM1` upload format, file decoding (feature `decode`), EnCodec input conversion, spectrograms |
 | `hmmly-codec-tokens` | the `FSCODEC1` token file and its training chunks |
 | `hmmly-dataset` | audio dataset manifest, file name parsing, train/validation/test split, conditioning |
-| `hmmly-random` | random source interfaces and the one generator, never for secrets |
+| `hmmly-pseudorandom` | repeatable pseudo-random numbers, never for secrets (see below) |
 | `hmmly-corpus` | training corpus: sources, held-out split, batches, statistics |
 | `hmmly-doc` | the main content of a web page, a page as plain text, PDF text (feature `pdf`), document type detection, plain text preparation |
 | `hmmly-docfile` | URL lists and saved training documents |
@@ -25,3 +25,14 @@ No license has been chosen yet. The crates are not published to a registry.
 ## Checks
 
 CI runs the steps in `.github/workflows/ci.yml`.
+
+## Pseudo-random numbers are not secrets
+
+`hmmly-pseudorandom` computes a fixed sequence from a seed: the same seed gives
+the same numbers everywhere.
+
+| | |
+|---|---|
+| Use it for | shuffling, sampling, initial weights, repeatable tests and training |
+| Not secure | the seed or some output is enough to compute the rest |
+| Secrets | passwords, keys, tokens and nonces use the operating system's source (`hmmly-security`) |

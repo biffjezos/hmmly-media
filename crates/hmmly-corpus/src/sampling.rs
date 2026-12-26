@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::fmt;
 
 use hmmly_instruct::request_for_text;
-use hmmly_random::{RandomSource, SeededSource};
+use hmmly_pseudorandom::{RandomSource, SeededPseudoRandom};
 use hmmly_tokenizer::BOS;
 
 use crate::{Corpus, SourceBalance};
@@ -74,7 +74,7 @@ pub(crate) struct WindowCursor {
 impl WindowCursor {
     /// The next slot of `id`, starting the next pass when this one is used up,
     /// and this one again when the source has changed size.
-    fn next<R: SeededSource>(&mut self, id: &str, slots: u32) -> u32 {
+    fn next<R: SeededPseudoRandom>(&mut self, id: &str, slots: u32) -> u32 {
         if self.slots != slots || self.cursor >= self.slots {
             if self.slots != 0 && self.cursor >= self.slots {
                 self.epoch = self.epoch.wrapping_add(1);
@@ -194,7 +194,7 @@ impl Corpus {
     /// `random` makes the draws. The order of each source's windows comes from
     /// a source of the same type seeded with its id and pass number, so that a
     /// stored position means the same windows later.
-    pub fn sample_batch<R: SeededSource>(
+    pub fn sample_batch<R: SeededPseudoRandom>(
         &mut self,
         batch_size: usize,
         context_len: usize,

@@ -1,18 +1,17 @@
-//! A tiny, dependency-free deterministic PRNG (`SplitMix64`) used for weight
-//! initialization and batch sampling. It is not cryptographically secure and
-//! is not meant to be: it is seedable and reproducible, which is all
-//! training needs. Its output is predictable: never use it for passwords, keys,
-//! tokens or any other secret; those come from the operating system.
+//! A tiny, dependency-free deterministic generator (`SplitMix64`). It is not
+//! cryptographically secure and is not meant to be: it is seedable and
+//! reproducible. Its output is predictable: never use it for passwords, keys,
+//! tokens, nonces or any other secret.
 
-use crate::{RandomSource, SeededSource};
+use crate::{RandomSource, SeededPseudoRandom};
 
-/// A seedable pseudo-random number generator.
+/// A seedable pseudo-random number generator, never for secrets.
 #[derive(Debug, Clone)]
-pub struct Rng {
+pub struct PseudoRandom {
     state: u64,
 }
 
-impl Rng {
+impl PseudoRandom {
     /// A generator that always produces the same sequence for `seed`.
     #[must_use]
     pub fn seed_from_u64(seed: u64) -> Self {
@@ -56,7 +55,7 @@ impl Rng {
 }
 
 /// The interface the crates here draw through, for example BPE-Dropout.
-impl RandomSource for Rng {
+impl RandomSource for PseudoRandom {
     fn below(&mut self, n: usize) -> Option<usize> {
         self.gen_range(n)
     }
@@ -66,7 +65,7 @@ impl RandomSource for Rng {
     }
 }
 
-impl SeededSource for Rng {
+impl SeededPseudoRandom for PseudoRandom {
     fn from_seed(seed: u64) -> Self {
         Self::seed_from_u64(seed)
     }
@@ -78,7 +77,10 @@ mod tests {
 
     #[test]
     fn the_random_source_interface_draws_the_same_sequence() {
-        let (mut direct, mut shared) = (Rng::seed_from_u64(5), Rng::seed_from_u64(5));
+        let (mut direct, mut shared) = (
+            PseudoRandom::seed_from_u64(5),
+            PseudoRandom::seed_from_u64(5),
+        );
         let source: &mut dyn RandomSource = &mut shared;
         for _ in 0..32 {
             assert_eq!(source.below(10), direct.gen_range(10));
@@ -91,7 +93,7 @@ mod tests {
     /// seed must never change.
     #[test]
     fn a_seed_gives_the_splitmix64_sequence() {
-        let mut r = Rng::seed_from_u64(0);
+        let mut r = PseudoRandom::seed_from_u64(0);
         assert_eq!(r.next_u64(), 0xE220_A839_7B1D_CDAF);
         assert_eq!(r.next_u64(), 0x6E78_9E6A_A1B9_65F4);
         assert_eq!(r.next_u64(), 0x06C4_5D18_8009_454F);
@@ -99,8 +101,8 @@ mod tests {
 
     #[test]
     fn deterministic_for_same_seed() {
-        let mut a = Rng::seed_from_u64(7);
-        let mut b = Rng::seed_from_u64(7);
+        let mut a = PseudoRandom::seed_from_u64(7);
+        let mut b = PseudoRandom::seed_from_u64(7);
         for _ in 0..10 {
             assert_eq!(a.next_u64(), b.next_u64());
         }
@@ -108,14 +110,14 @@ mod tests {
 
     #[test]
     fn different_seeds_diverge() {
-        let mut a = Rng::seed_from_u64(1);
-        let mut b = Rng::seed_from_u64(2);
+        let mut a = PseudoRandom::seed_from_u64(1);
+        let mut b = PseudoRandom::seed_from_u64(2);
         assert_ne!(a.next_u64(), b.next_u64());
     }
 
     #[test]
     fn gen_range_stays_in_bounds_and_refuses_zero() {
-        let mut r = Rng::seed_from_u64(123);
+        let mut r = PseudoRandom::seed_from_u64(123);
         for _ in 0..1000 {
             assert!(r.gen_range(17).is_some_and(|v| v < 17));
         }
@@ -124,7 +126,7 @@ mod tests {
 
     #[test]
     fn next_f32_in_unit_interval() {
-        let mut r = Rng::seed_from_u64(999);
+        let mut r = PseudoRandom::seed_from_u64(999);
         for _ in 0..1000 {
             assert!((0.0..1.0).contains(&r.next_f32()));
         }
@@ -132,7 +134,7 @@ mod tests {
 
     #[test]
     fn gaussian_has_roughly_zero_mean_and_unit_variance() {
-        let mut r = Rng::seed_from_u64(42);
+        let mut r = PseudoRandom::seed_from_u64(42);
         let n = 20_000_u16;
         let samples: Vec<f32> = (0..n).map(|_| r.next_gaussian()).collect();
         let count = f32::from(n);

@@ -1,6 +1,6 @@
 //! Network input of a pixel, crops and batches.
 
-use hmmly_random::Rng;
+use hmmly_pseudorandom::PseudoRandom;
 
 use crate::{
     CH_DIFF, CH_IN, CH_IN_DIFF, CH_IN_V1, CORRECTION_SCALE, MIN_TRAIN, PATCH, Pair, PairError,
@@ -128,7 +128,7 @@ pub fn put_crop(
 }
 
 /// A draw below `n`; zero when `n` is.
-fn draw(rng: &mut Rng, n: usize) -> usize {
+fn draw(rng: &mut PseudoRandom, n: usize) -> usize {
     rng.gen_range(n).unwrap_or(0)
 }
 
@@ -145,7 +145,7 @@ fn draw(rng: &mut Rng, n: usize) -> usize {
 /// [`PairError::Channels`].
 pub fn next_batch(
     pairs: &Pairs,
-    rng: &mut Rng,
+    rng: &mut PseudoRandom,
     (cin, co): (usize, usize),
 ) -> Result<Option<Batch>, PairError> {
     channels(cin, co)?;
@@ -189,7 +189,7 @@ pub fn next_batch(
 /// Turn a batch of corrections into diffusion training data: the target
 /// becomes the clean scaled correction, and the extra input channels get it
 /// with noise of a random level, and that level.
-fn add_noise(input: &mut [f32], target: &mut [f32], rng: &mut Rng) {
+fn add_noise(input: &mut [f32], target: &mut [f32], rng: &mut PseudoRandom) {
     let cin = CH_IN_DIFF;
     let area = PATCH * PATCH;
     for slot in 0..BATCH {

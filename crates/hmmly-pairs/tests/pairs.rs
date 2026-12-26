@@ -5,7 +5,7 @@ use hmmly_pairs::{
     T_MAX, T_MIN, alpha_bar, alpha_of, group_of, is_test, near_test, next_batch, pixel_input,
     put_crop,
 };
-use hmmly_random::Rng;
+use hmmly_pseudorandom::PseudoRandom;
 
 const SEED: u64 = 7;
 
@@ -139,18 +139,18 @@ fn crops_outside_and_buffers_too_short_are_errors() {
 
 #[test]
 fn too_few_pairs_give_no_batch() {
-    let mut rng = Rng::seed_from_u64(SEED);
+    let mut rng = PseudoRandom::seed_from_u64(SEED);
     // Pairs 77 and after are held out or next to held-out ones.
     let pairs = filled(MIN_TRAIN - 1);
     assert_eq!(next_batch(&pairs, &mut rng, (CH_IN, 4)), Ok(None));
-    assert_eq!(rng.next_u64(), Rng::seed_from_u64(SEED).next_u64());
+    assert_eq!(rng.next_u64(), PseudoRandom::seed_from_u64(SEED).next_u64());
     assert!(next_batch(&pairs, &mut rng, (CH_IN, 9)).is_err());
 }
 
 #[test]
 fn a_diffusion_batch_has_the_clean_target_noise_and_level() {
     let pairs = filled(110);
-    let mut rng = Rng::seed_from_u64(SEED);
+    let mut rng = PseudoRandom::seed_from_u64(SEED);
     let batch = next_batch(&pairs, &mut rng, (CH_IN_DIFF, 4))
         .unwrap()
         .unwrap();
@@ -211,7 +211,7 @@ fn batches_of_a_seed_do_not_change() {
         ((CH_IN, 3), 0xf57b_ca61_af6d_481d_u64),
         ((CH_IN_DIFF, 4), 0x85a8_7c63_3ad0_7d47),
     ] {
-        let mut rng = Rng::seed_from_u64(SEED);
+        let mut rng = PseudoRandom::seed_from_u64(SEED);
         let batch = next_batch(&pairs, &mut rng, channels).unwrap().unwrap();
         assert_eq!(
             hash(batch.input.iter().chain(&batch.target)),
