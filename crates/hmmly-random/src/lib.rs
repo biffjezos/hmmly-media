@@ -22,3 +22,16 @@ pub trait SeededSource: RandomSource {
     where
         Self: Sized;
 }
+
+/// A source of raw 64-bit draws, for sequences whose every bit matters to the
+/// values made from them.
+pub trait BitSource {
+    /// A source whose whole state is `state`: the same state gives the same
+    /// draws.
+    fn from_state(state: u64) -> Self
+    where
+        Self: Sized;
+
+    /// The next draw.
+    fn next_bits(&mut self) -> u64;
+}

@@ -11,7 +11,8 @@
 //! mask, the inverse depth and the kind of surface, and learns the correction
 //! added to the render's colour (and depth).
 //!
-//! Values depend on the order of draws from the caller's state: see [`rand`].
+//! The caller supplies the randomness as a [`hmmly_random::BitSource`]; this
+//! crate ships no generator.
 
 use std::fmt;
 
@@ -21,7 +22,7 @@ mod ring;
 
 pub use batch::{BATCH, Batch, base_of, next_batch, pixel_input, put_crop};
 pub use hmmly_wire::pair::{PATCH, Pair};
-pub use noise::{CORRECTION_SCALE, RNG_START, T_MAX, T_MIN, alpha_bar, gauss_at, rand};
+pub use noise::{CORRECTION_SCALE, T_MAX, T_MIN, alpha_bar, gauss_at};
 pub use ring::{BLOCK, GAP, MIN_TRAIN, Pairs, SPLIT, Sample, is_test, near_test};
 
 /// Input channels of the first network shape: colour (3), hole mask, inverse

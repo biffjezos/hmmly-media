@@ -470,6 +470,7 @@ dependencies = [
 name = "hmmly-pairs"
 version = "0.1.0"
 dependencies = [
+ "hmmly-random",
  "hmmly-wire",
 ]
 

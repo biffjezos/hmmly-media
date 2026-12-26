@@ -2,9 +2,32 @@
 
 use hmmly_pairs::{
     BATCH, CH_IN, CH_IN_DIFF, CH_IN_V1, GAP, MIN_TRAIN, NGROUPS, PATCH, Pair, PairError, Pairs,
-    RNG_START, T_MAX, T_MIN, alpha_bar, alpha_of, group_of, is_test, near_test, next_batch,
-    pixel_input, put_crop,
+    T_MAX, T_MIN, alpha_bar, alpha_of, group_of, is_test, near_test, next_batch, pixel_input,
+    put_crop,
 };
+use hmmly_random::BitSource;
+
+/// The generator the original code used (xorshift64*), for the tests only.
+#[derive(Debug, PartialEq)]
+struct TestBits(u64);
+
+impl BitSource for TestBits {
+    fn from_state(state: u64) -> Self {
+        Self(state)
+    }
+
+    fn next_bits(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+}
+
+/// Where the original code started.
+const START: u64 = 0x9e37_79b9_7f4a_7c15;
 
 fn byte(value: usize) -> u8 {
     u8::try_from(value % 256).unwrap()
@@ -136,19 +159,19 @@ fn crops_outside_and_buffers_too_short_are_errors() {
 
 #[test]
 fn too_few_pairs_give_no_batch() {
-    let mut state = RNG_START;
+    let mut source = TestBits(START);
     // Pairs 77 and after are held out or next to held-out ones.
     let pairs = filled(MIN_TRAIN - 1);
-    assert_eq!(next_batch(&pairs, &mut state, (CH_IN, 4)), Ok(None));
-    assert_eq!(state, RNG_START);
-    assert!(next_batch(&pairs, &mut state, (CH_IN, 9)).is_err());
+    assert_eq!(next_batch(&pairs, &mut source, (CH_IN, 4)), Ok(None));
+    assert_eq!(source, TestBits(START));
+    assert!(next_batch(&pairs, &mut source, (CH_IN, 9)).is_err());
 }
 
 #[test]
 fn a_diffusion_batch_has_the_clean_target_noise_and_level() {
     let pairs = filled(110);
-    let mut state = RNG_START;
-    let batch = next_batch(&pairs, &mut state, (CH_IN_DIFF, 4))
+    let mut source = TestBits(START);
+    let batch = next_batch(&pairs, &mut source, (CH_IN_DIFF, 4))
         .unwrap()
         .unwrap();
     let area = PATCH * PATCH;
@@ -180,8 +203,8 @@ fn batches_are_bit_identical_to_the_original() {
         ((CH_IN, 3), 0xf7a1_e8b4_f217_b134_u64),
         ((CH_IN_DIFF, 4), 0x4362_86e5_4fa9_5e1f),
     ] {
-        let mut state = RNG_START;
-        let batch = next_batch(&pairs, &mut state, channels).unwrap().unwrap();
+        let mut source = TestBits(START);
+        let batch = next_batch(&pairs, &mut source, channels).unwrap().unwrap();
         let hash = batch
             .input
             .iter()
