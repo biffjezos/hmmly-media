@@ -60,6 +60,23 @@ fn aac_decodes_to_the_tone_and_its_padding() {
 }
 
 #[test]
+fn what_is_not_read_is_named() {
+    let refused: [(&str, &[u8], &str); 5] = [
+        // Says that it is HE-AAC.
+        ("he", include_bytes!("data/he.m4a"), "HE-AAC"),
+        // At 22.05 kHz it may be, without saying so.
+        ("low", include_bytes!("data/low.m4a"), "HE-AAC"),
+        ("ogg", include_bytes!("data/opus.ogg"), "Opus"),
+        ("mp4", include_bytes!("data/opus.mp4"), "Opus"),
+        ("webm", include_bytes!("data/opus.webm"), "WebM"),
+    ];
+    for (name, bytes, named) in refused {
+        let error = decode(bytes.to_vec()).unwrap_err().to_string();
+        assert!(error.contains(named), "{name}: {error}");
+    }
+}
+
+#[test]
 fn a_file_cut_in_half_is_an_error() {
     // A bare AAC stream does not say how long it is.
     for (name, bytes) in FILES.into_iter().chain([AAC[0], AAC[1]]) {

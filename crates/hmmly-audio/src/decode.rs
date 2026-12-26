@@ -2,8 +2,10 @@
 //! comes on its own or in MP4 files (`.m4a`, `.mp4`), whose other tracks are
 //! passed over.
 //!
-//! AAC is read in its low-complexity profile: HE-AAC that says so is refused,
-//! and HE-AAC that does not is read without its high band. The samples an AAC
+//! AAC is read in its low-complexity profile only. HE-AAC is refused, and so is
+//! all AAC at 24 kHz or below: HE-AAC need not say what it is, can only be at
+//! such a rate, and would be read without its high band. Opus and `WebM` or
+//! Matroska files are refused by name. The samples an AAC
 //! encoder adds before and after the audio are not removed, so there are a few
 //! thousand frames more than the original had. A cut-off `.aac` stream has no
 //! length to miss and reads as shorter audio.
@@ -23,6 +25,7 @@ use std::path::Path;
 
 use symphonia::core::audio::Channels;
 use symphonia::core::codecs::CodecParameters;
+use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
@@ -32,6 +35,11 @@ use symphonia::core::meta::MetadataOptions;
 
 use crate::{MAX_CHANNELS, MAX_SAMPLE_RATE, MIN_SAMPLE_RATE};
 
+/// The highest rate at which AAC may be HE-AAC that does not say so.
+const MAX_HIDDEN_HE_AAC_RATE: u32 = 24_000;
+/// How a `WebM` or Matroska file starts.
+const MATROSKA: [u8; 4] = [0x1a, 0x45, 0xdf, 0xa3];
+
 /// Why a file could not be read.
 #[derive(Debug)]
 pub enum DecodeError {
@@ -39,6 +47,12 @@ pub enum DecodeError {
     Io(io::Error),
     /// Not a supported container or codec.
     Unsupported,
+    /// HE-AAC, AAC that may be it, or another AAC that is not read.
+    Aac,
+    /// Opus audio.
+    Opus,
+    /// A `WebM` or Matroska file.
+    Matroska,
     /// The content is damaged, truncated or inconsistent.
     Malformed,
     /// A sample rate outside the crate's limits.
@@ -54,6 +68,13 @@ impl fmt::Display for DecodeError {
         match self {
             Self::Io(error) => write!(f, "cannot read the audio: {error}"),
             Self::Unsupported => write!(f, "not a supported audio format"),
+            Self::Aac => write!(
+                f,
+                "this AAC is not supported: HE-AAC is not read, only low-complexity \
+                 AAC in mono or stereo above 24 kHz"
+            ),
+            Self::Opus => write!(f, "Opus audio is not supported"),
+            Self::Matroska => write!(f, "WebM and Matroska files are not supported"),
             Self::Malformed => write!(f, "the audio is damaged or incomplete"),
             Self::SampleRate(rate) => write!(f, "sample rate {rate} Hz is not supported"),
             Self::Channels(count) => write!(f, "{count} channels are not supported"),
@@ -144,7 +165,20 @@ impl Decoder {
         })
     }
 
-    fn new(source: Box<dyn MediaSource>, hint: &Hint) -> Result<Self, DecodeError> {
+    fn new(mut source: Box<dyn MediaSource>, hint: &Hint) -> Result<Self, DecodeError> {
+        // No reader for these is built in, so they are told by their start.
+        let mut start = Vec::new();
+        let begin = source.stream_position().map_err(DecodeError::Io)?;
+        (&mut source)
+            .take(MATROSKA.len() as u64)
+            .read_to_end(&mut start)
+            .map_err(DecodeError::Io)?;
+        source
+            .seek(SeekFrom::Start(begin))
+            .map_err(DecodeError::Io)?;
+        if start == MATROSKA {
+            return Err(DecodeError::Matroska);
+        }
         let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
         let format = symphonia::default::get_probe()
             .probe(
@@ -170,9 +204,28 @@ impl Decoder {
         if let Some(channels) = &params.channels {
             check_channels(channels.count())?;
         }
+        if params.codec == CODEC_ID_OPUS {
+            return Err(DecodeError::Opus);
+        }
+        let aac = params.codec == CODEC_ID_AAC;
         let codec = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
-            .map_err(|_| DecodeError::Unsupported)?;
+            .map_err(|_| {
+                if aac {
+                    DecodeError::Aac
+                } else {
+                    DecodeError::Unsupported
+                }
+            })?;
+        // The decoder's rate is that of the AAC stream itself.
+        if aac
+            && codec
+                .codec_params()
+                .sample_rate
+                .is_none_or(|r| r <= MAX_HIDDEN_HE_AAC_RATE)
+        {
+            return Err(DecodeError::Aac);
+        }
         let declared = track.num_frames;
         let mut decoder = Self {
             channels: params.channels.as_ref().map_or(0, Channels::count),
