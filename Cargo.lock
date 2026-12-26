@@ -467,6 +467,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hmmly-pairs"
+version = "0.1.0"
+dependencies = [
+ "hmmly-wire",
+]
+
+[[package]]
 name = "hmmly-random"
 version = "0.1.0"
 

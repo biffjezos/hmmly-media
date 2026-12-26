@@ -15,6 +15,7 @@ resampling and codecs, document extraction, later video. Models live in
 | `hmmly-docfile` | URL lists and saved training documents |
 | `hmmly-image` | pictures: area resize, network input planes, black bars; feature `decode`: JPEG, PNG, WebP |
 | `hmmly-wire` | byte formats between a page and its compute server |
+| `hmmly-pairs` | training pairs of the cleaning network: ring, held-out split, crops, batches |
 | `hmmly-instruct` | instruction format for training and prompting, examples from text |
 | `hmmly-text` | HTML stripping, Gutenberg licence cut, whitespace cleanup, screenplay line detection, source classification, checks of generated text |
 | `hmmly-tokenizer` | BPE and unigram tokenizers |
