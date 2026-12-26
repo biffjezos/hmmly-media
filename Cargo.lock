@@ -436,6 +436,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "hmmly-image"
+version = "0.1.0"
+
+[[package]]
 name = "hmmly-instruct"
 version = "0.1.0"
 dependencies = [
