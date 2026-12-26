@@ -61,11 +61,9 @@ fn aac_decodes_to_the_tone_and_its_padding() {
 
 #[test]
 fn what_is_not_read_is_named() {
-    let refused: [(&str, &[u8], &str); 5] = [
+    let refused: [(&str, &[u8], &str); 4] = [
         // Says that it is HE-AAC.
         ("he", include_bytes!("data/he.m4a"), "HE-AAC"),
-        // At 22.05 kHz it may be, without saying so.
-        ("low", include_bytes!("data/low.m4a"), "HE-AAC"),
         ("ogg", include_bytes!("data/opus.ogg"), "Opus"),
         ("mp4", include_bytes!("data/opus.mp4"), "Opus"),
         ("webm", include_bytes!("data/opus.webm"), "WebM"),
@@ -73,6 +71,21 @@ fn what_is_not_read_is_named() {
     for (name, bytes, named) in refused {
         let error = decode(bytes.to_vec()).unwrap_err().to_string();
         assert!(error.contains(named), "{name}: {error}");
+    }
+}
+
+/// AAC at 22.05 kHz may be HE-AAC that does not say so: it is read, and the
+/// caller is told.
+#[test]
+fn low_rate_aac_is_read_and_marked() {
+    let open = |bytes: &[u8]| Decoder::from_reader(std::io::Cursor::new(bytes.to_vec()), None);
+    let low = include_bytes!("data/low.m4a");
+    let decoder = open(low).unwrap();
+    assert!(decoder.may_be_he_aac());
+    assert_eq!(decoder.sample_rate(), 22_050);
+    assert!(!decode(low.to_vec()).unwrap().is_empty());
+    for (name, bytes) in AAC.into_iter().chain(FILES) {
+        assert!(!open(bytes).unwrap().may_be_he_aac(), "{name}");
     }
 }
 
