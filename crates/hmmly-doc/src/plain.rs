@@ -53,13 +53,22 @@ pub fn detect_type(bytes: &[u8], content_type: &str) -> Option<DocumentType> {
 }
 
 /// The type of a `Content-Type` value without its parameters, in lowercase.
-fn media_type(content_type: &str) -> String {
+pub(crate) fn media_type(content_type: &str) -> String {
     content_type
         .split(';')
         .next()
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase()
+}
+
+/// What follows each `charset=` of an ASCII-lowercased `Content-Type` value, up
+/// to the next `;`.
+pub(crate) fn charsets(content_type: &str) -> impl Iterator<Item = &str> {
+    content_type
+        .match_indices("charset=")
+        .map(|(at, found)| &content_type[at + found.len()..])
+        .map(|rest| rest.split(';').next().unwrap_or_default())
 }
 
 /// Break `line` at spaces so no piece is longer than `width` characters; a
@@ -97,7 +106,7 @@ fn unify_line_ends(text: &str) -> String {
 /// Text that keeps its line structure: line ends unified, trailing spaces and
 /// tabs dropped, lines longer than `width` broken.
 #[must_use]
-pub fn wrap_text(text: &str, width: usize) -> String {
+pub(crate) fn wrap_text(text: &str, width: usize) -> String {
     let mut lines = Vec::new();
     for line in unify_line_ends(text).split('\n') {
         wrap_line(line.trim_end_matches([' ', '\t']), width, &mut lines);
@@ -107,8 +116,9 @@ pub fn wrap_text(text: &str, width: usize) -> String {
 
 /// Extracted text as paragraphs: blank lines separate them, white space within
 /// one is a single space, and their lines are broken to `width`.
+#[cfg(feature = "document")]
 #[must_use]
-pub fn paragraphs(text: &str, width: usize) -> String {
+pub(crate) fn paragraphs(text: &str, width: usize) -> String {
     let text = unify_line_ends(text);
     let mut blocks = Vec::new();
     let mut words: Vec<&str> = Vec::new();
@@ -131,8 +141,8 @@ pub fn paragraphs(text: &str, width: usize) -> String {
     blocks.join("\n\n")
 }
 
-/// [`wrap_text`] for bytes that are certainly plain UTF-8 text, so that they
-/// need no page to be read: `content_type` says `text/plain` with no other
+/// Text with its lines kept and broken to `width`, for bytes that are certainly
+/// plain UTF-8, so that they need no page to be read: `content_type` says `text/plain` with no other
 /// character set, and the content does not open like a page or a PDF file.
 /// `None` for anything else, and for text that is only white space.
 #[must_use]
@@ -141,9 +151,8 @@ pub fn plain_text(bytes: &[u8], content_type: &str, width: usize) -> Option<Stri
         return None;
     }
     let declared = content_type.to_ascii_lowercase();
-    if let Some((_, rest)) = declared.split_once("charset=") {
-        let name = rest.split(';').next().unwrap_or_default();
-        let name = name.trim().trim_matches(['"', '\'']);
+    if let Some(value) = charsets(&declared).next() {
+        let name = value.trim().trim_matches(['"', '\'']);
         if name != "utf-8" && name != "utf8" {
             return None;
         }

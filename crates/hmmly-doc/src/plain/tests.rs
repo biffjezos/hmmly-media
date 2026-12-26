@@ -30,6 +30,7 @@ fn text_keeps_its_lines() {
     assert_eq!(wrap_text("äöü äöü", 7), "äöü äöü");
 }
 
+#[cfg(feature = "document")]
 #[test]
 fn extracted_text_becomes_paragraphs() {
     let text = "  One\ntwo\u{a0} three \r\n \t\r\n\n\n Four  five\n\n  ";
@@ -60,4 +61,22 @@ fn only_plain_utf8_text_is_taken() {
     ] {
         assert_eq!(take(bytes, declared), None, "{declared}");
     }
+}
+
+/// Only a first `charset=` that says UTF-8 and nothing else is taken.
+#[test]
+fn other_charset_values_are_refused() {
+    for value in [
+        "",
+        " ",
+        "utf-8 x",
+        "utf-8charset=a",
+        ";charset=utf-8",
+        "latin1",
+    ] {
+        let content_type = format!("text/plain; charset={value}");
+        assert_eq!(plain_text(b"a", &content_type, 0), None, "{content_type}");
+    }
+    let quoted = plain_text(b"a", "text/plain; Charset=\"UTF8\" ; x=1", 0);
+    assert_eq!(quoted.as_deref(), Some("a"));
 }

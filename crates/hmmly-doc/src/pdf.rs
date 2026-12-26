@@ -17,6 +17,9 @@
 //! page, so a crafted file takes that much work again for every page. Run
 //! untrusted files in a worker that is stopped after a time limit.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::HashSet;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,7 +28,7 @@ use lopdf::content::Content;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use pdf_extract::{PlainTextOutput, output_doc};
 
-/// The licence notice of `encoding_rs`, which this feature builds in. Whoever
+/// The licence notice of `encoding_rs`, which the `document` feature builds in. Whoever
 /// ships a program or page with it has to include the notice.
 pub const ENCODING_RS_NOTICE: &str = include_str!("../third-party/encoding_rs-WHATWG.txt");
 
@@ -72,7 +75,7 @@ impl std::error::Error for PdfError {}
 /// # Errors
 ///
 /// See [`PdfError`].
-pub fn pdf_text(bytes: &[u8]) -> Result<String, PdfError> {
+pub(crate) fn pdf_text(bytes: &[u8]) -> Result<String, PdfError> {
     let text = catch_unwind(AssertUnwindSafe(|| {
         let mut document = Document::load_mem(bytes).map_err(|_| PdfError::Malformed)?;
         if document.is_encrypted() && document.decrypt("").is_err() {

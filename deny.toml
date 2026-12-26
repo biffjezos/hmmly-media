@@ -21,7 +21,7 @@ exceptions = [
     { crate = "dtoa-short", allow = ["MPL-2.0"] },
     { crate = "selectors", allow = ["MPL-2.0"] },
     # BSD-3-Clause covers encoding data in encoding_rs, pulled in by hmmly-doc's
-    # `pdf` feature (owner decision: this crate only). Its notice is
+    # `document` feature (owner decision: this crate only). Its notice is
     # crates/hmmly-doc/third-party/encoding_rs-WHATWG.txt.
     { crate = "encoding_rs", allow = ["BSD-3-Clause"] },
     { crate = "symphonia", allow = ["MPL-2.0"] },

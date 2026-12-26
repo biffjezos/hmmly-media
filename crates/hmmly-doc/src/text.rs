@@ -1,10 +1,60 @@
-//! A whole web page as plain paragraphs.
+//! A web page as plain paragraphs.
 
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use dom_query::{Document, NodeData, NodeRef};
+use dom_smoothie::{Readability, ReadabilityError};
 
-use crate::{DocError, plain};
+use crate::plain;
+
+/// Why a page gave no content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DocError {
+    /// The page's address was given and is not an absolute URL.
+    BadUrl,
+    /// No main content was found.
+    NoContent,
+    /// The page could not be processed.
+    Failed,
+}
+
+impl fmt::Display for DocError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::BadUrl => "the page address is not a URL",
+            Self::NoContent => "no main content found",
+            Self::Failed => "the page could not be processed",
+        })
+    }
+}
+
+impl std::error::Error for DocError {}
+
+/// The main content of a web page as HTML, without navigation, sidebars,
+/// footers and the like. `url` is the address the page came from, against which
+/// relative links are resolved; without one, as for an uploaded file, they stay
+/// as they are.
+///
+/// # Errors
+///
+/// See [`DocError`].
+pub(crate) fn main_content_html(html: &str, url: Option<&str>) -> Result<String, DocError> {
+    let article = catch_unwind(AssertUnwindSafe(|| {
+        let mut page = Readability::new(html, url, None)?;
+        page.parse()
+    }))
+    .map_err(|_| DocError::Failed)?
+    .map_err(|error| match error {
+        ReadabilityError::BadDocumentURL => DocError::BadUrl,
+        ReadabilityError::GrabFailed => DocError::NoContent,
+        ReadabilityError::TooManyElements(..) => DocError::Failed,
+    })?;
+    if article.text_content.trim().is_empty() {
+        return Err(DocError::NoContent);
+    }
+    Ok(article.content.to_string())
+}
 
 /// Elements whose content is not text of the page.
 const DROPPED: [&str; 14] = [
@@ -122,7 +172,7 @@ fn collect(root: NodeRef) -> String {
 /// # Errors
 ///
 /// [`DocError::NoContent`] for a page without text, or [`DocError::Failed`].
-pub fn html_to_text(html: &str, width: usize) -> Result<String, DocError> {
+pub(crate) fn html_to_text(html: &str, width: usize) -> Result<String, DocError> {
     let text = catch_unwind(AssertUnwindSafe(|| {
         let page = Document::from(html);
         let root = find(page.root(), is_content)
