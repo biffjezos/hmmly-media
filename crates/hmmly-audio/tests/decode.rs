@@ -1,7 +1,7 @@
 //! Decoding real files, whole, cut short and damaged.
 #![cfg(feature = "decode")]
 
-use hmmly_audio::decode::{DecodeError, Decoder, VideoTrack, video_track};
+use hmmly_audio::decode::{AudioTrack, CopyError, DecodeError, Decoder, VideoTrack, video_track};
 
 const FILES: [(&str, &[u8]); 4] = [
     ("wav", include_bytes!("data/tone.wav")),
@@ -144,6 +144,93 @@ fn damaged_videos_never_say_no_by_panicking() {
         let mut damaged = bytes.to_vec();
         damaged[at] ^= 0x55;
         let _ = has_video(&damaged);
+    }
+}
+
+fn copy(bytes: &[u8]) -> Result<Vec<u8>, CopyError> {
+    let mut track = AudioTrack::new(std::io::Cursor::new(bytes.to_vec()))?;
+    let mut all = Vec::new();
+    while let Some(piece) = track.next_chunk()? {
+        all.extend(piece);
+    }
+    Ok(all)
+}
+
+/// The packets of an ADTS stream, which must be nothing but whole frames.
+fn adts_packets(mut stream: &[u8]) -> usize {
+    let mut packets = 0;
+    while !stream.is_empty() {
+        assert_eq!(&stream[..2], [0xff, 0xf1]);
+        let length = (usize::from(stream[3] & 3) << 11)
+            | (usize::from(stream[4]) << 3)
+            | usize::from(stream[5] >> 5);
+        stream = &stream[length..];
+        packets += 1;
+    }
+    packets
+}
+
+#[test]
+fn the_copied_track_decodes_to_the_same_samples() {
+    let files: [(&str, &[u8]); 6] = [
+        ("m4a", AAC[0].1),
+        ("video", AAC[1].1),
+        (
+            "index at the end",
+            include_bytes!("data/video-late-index.mp4"),
+        ),
+        ("fragmented", include_bytes!("data/fragmented.mp4")),
+        ("low rate, mono", include_bytes!("data/low-mono.m4a")),
+        ("tagged, long", include_bytes!("data/tagged.mp4")),
+    ];
+    for (name, bytes) in files {
+        let copied = copy(bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(adts_packets(&copied) > 0, "{name}");
+        assert!(
+            decode(copied.clone()).unwrap() == decode(bytes.to_vec()).unwrap(),
+            "{name}"
+        );
+        assert_eq!(has_video(&copied), VideoTrack::No, "{name}");
+    }
+}
+
+#[test]
+fn a_copy_carries_no_tags() {
+    let tagged = include_bytes!("data/tagged.mp4");
+    let has = |bytes: &[u8]| bytes.windows(6).any(|w| w == b"SECRET");
+    assert!(has(tagged));
+    assert!(!has(&copy(tagged).unwrap()));
+}
+
+#[test]
+fn what_cannot_be_copied_exactly_is_refused() {
+    let not_mp4 = |b: &[u8]| matches!(copy(b), Err(CopyError::NotMp4));
+    assert!(not_mp4(FILES[0].1) && not_mp4(AAC[2].1) && not_mp4(b""));
+    assert!(matches!(
+        copy(include_bytes!("data/silent-video.mp4")),
+        Err(CopyError::NoAudio)
+    ));
+    assert!(matches!(
+        copy(include_bytes!("data/opus.mp4")),
+        Err(CopyError::NotAac)
+    ));
+    assert!(matches!(
+        copy(include_bytes!("data/he.m4a")),
+        Err(CopyError::Audio(DecodeError::Aac))
+    ));
+    for (name, bytes) in [AAC[0], AAC[1]] {
+        assert!(copy(&bytes[..bytes.len() / 2]).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn copying_damaged_files_never_panics() {
+    for (_, bytes) in [AAC[0], AAC[1]] {
+        for at in 0..bytes.len() {
+            let mut damaged = bytes.to_vec();
+            damaged[at] ^= 0x55;
+            let _ = copy(&damaged);
+        }
     }
 }
 

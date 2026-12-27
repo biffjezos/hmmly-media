@@ -14,6 +14,8 @@
 //! Anything unexpected is an error: a damaged packet, a stream that changes its
 //! layout, or fewer frames than the file declares.
 //!
+//! [`AudioTrack`] copies the AAC track out of an MP4 file without decoding it.
+//!
 //! The underlying parsers can panic on some damaged input. Such a panic is
 //! caught and reported as [`DecodeError::Malformed`]; the panic hook still runs,
 //! and a build with `panic = "abort"` aborts instead.
@@ -30,6 +32,7 @@ use symphonia::core::codecs::audio::well_known::{CODEC_ID_AAC, CODEC_ID_OPUS};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::well_known::FORMAT_ID_ADTS;
 use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
@@ -265,7 +268,10 @@ impl Decoder {
         if start == MATROSKA {
             return Err(DecodeError::Matroska);
         }
-        let format = probe(source, hint)?;
+        Self::from_format(probe(source, hint)?)
+    }
+
+    fn from_format(format: Box<dyn FormatReader>) -> Result<Self, DecodeError> {
         let track = format
             .default_track(TrackType::Audio)
             .ok_or(DecodeError::Unsupported)?;
@@ -298,7 +304,11 @@ impl Decoder {
                 .codec_params()
                 .sample_rate
                 .is_some_and(|r| r <= MAX_HIDDEN_HE_AAC_RATE);
-        let declared = track.num_frames;
+        // A bare AAC stream declares no length: the reader only estimates one
+        // from the bit rate.
+        let declared = track
+            .num_frames
+            .filter(|_| format.format_info().format != FORMAT_ID_ADTS);
         let mut decoder = Self {
             channels: params.channels.as_ref().map_or(0, Channels::count),
             track: track.id,
@@ -381,6 +391,164 @@ impl Decoder {
             self.frames += frames;
             return Ok(Some(samples));
         }
+    }
+}
+
+/// The sample rates an ADTS header can name, by their index in it.
+const ADTS_RATES: [u32; 13] = [
+    96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025, 8_000,
+    7_350,
+];
+/// Length of the header put before each copied AAC packet.
+const ADTS_HEADER: usize = 7;
+/// The longest frame, header included, that an ADTS header can describe.
+const ADTS_LIMIT: usize = 0x1fff;
+/// A piece of copied audio is returned once it is at least this long.
+const COPY_PIECE: usize = 64 * 1024;
+
+/// Why an audio track could not be copied.
+#[derive(Debug)]
+pub enum CopyError {
+    /// Not an MP4 file (`.mp4`, `.m4v`, `.m4a`).
+    NotMp4,
+    /// No audio track that can be read.
+    NoAudio,
+    /// The audio track is not AAC.
+    NotAac,
+    /// The audio cannot be read, or is an AAC that is not supported.
+    Audio(DecodeError),
+}
+
+impl fmt::Display for CopyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotMp4 => write!(f, "not an MP4 file"),
+            Self::NoAudio => write!(f, "the file has no audio track that can be read"),
+            Self::NotAac => write!(f, "the audio track is not AAC and cannot be copied"),
+            Self::Audio(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for CopyError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Audio(error) => error.source(),
+            _ => None,
+        }
+    }
+}
+
+/// The AAC track of an MP4 file, copied packet by packet into an ADTS (`.aac`)
+/// stream without decoding it. The stream holds that audio and nothing else: no
+/// picture, other track or tag. [`Decoder`] reads the same samples from it as
+/// from the MP4 file.
+pub struct AudioTrack {
+    source: Decoder,
+    /// The first three header bytes and the channel bits of the fourth.
+    header: [u8; 4],
+}
+
+impl fmt::Debug for AudioTrack {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AudioTrack")
+            .field("source", &self.source)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AudioTrack {
+    /// Opens the MP4 file in `source`, read piece by piece. The track copied is
+    /// the one [`Decoder`] would decode.
+    ///
+    /// # Errors
+    ///
+    /// See [`CopyError`].
+    pub fn new(source: impl Read + Seek + Send + Sync + 'static) -> Result<Self, CopyError> {
+        panic::catch_unwind(AssertUnwindSafe(|| Self::open(source)))
+            .unwrap_or(Err(CopyError::Audio(DecodeError::Malformed)))
+    }
+
+    fn open(source: impl Read + Seek + Send + Sync + 'static) -> Result<Self, CopyError> {
+        let io = |e| CopyError::Audio(DecodeError::Io(e));
+        let mut source = Source::new(source).map_err(io)?;
+        let begin = source.stream_position().map_err(io)?;
+        let mut start = Vec::new();
+        (&mut source).take(8).read_to_end(&mut start).map_err(io)?;
+        source.seek(SeekFrom::Start(begin)).map_err(io)?;
+        if start.get(4..) != Some(b"ftyp".as_slice()) {
+            return Err(CopyError::NotMp4);
+        }
+        let format = probe(Box::new(source), &Hint::new()).map_err(CopyError::Audio)?;
+        match format
+            .default_track(TrackType::Audio)
+            .map(|t| &t.codec_params)
+        {
+            Some(Some(CodecParameters::Audio(params))) if params.codec == CODEC_ID_AAC => {}
+            Some(Some(CodecParameters::Audio(_))) => return Err(CopyError::NotAac),
+            _ => return Err(CopyError::NoAudio),
+        }
+        // What the decoder takes is low-complexity AAC in one or two channels.
+        let source = Decoder::from_format(format).map_err(CopyError::Audio)?;
+        let rate = ADTS_RATES
+            .iter()
+            .position(|&r| r == source.rate)
+            .and_then(|i| u8::try_from(i).ok())
+            .ok_or(CopyError::Audio(DecodeError::SampleRate(source.rate)))?;
+        let channels = u8::try_from(source.channels).unwrap_or_default();
+        // Sync word, MPEG-4 without checksum, low complexity.
+        let header = [0xff, 0xf1, 0x40 | (rate << 2), channels << 6];
+        Ok(Self { source, header })
+    }
+
+    /// The next piece of the `.aac` stream, or `None` at the end. Append the
+    /// pieces in order. After an error every further call fails.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyError::Audio`] for a read that fails or a damaged or cut-off file.
+    pub fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, CopyError> {
+        if self.source.failed {
+            return Err(CopyError::Audio(DecodeError::Malformed));
+        }
+        let result = contained(|| self.copy());
+        self.source.failed = result.is_err();
+        result.map_err(CopyError::Audio)
+    }
+
+    fn copy(&mut self) -> Result<Option<Vec<u8>>, DecodeError> {
+        let mut piece = Vec::new();
+        while piece.len() < COPY_PIECE {
+            let source = &mut self.source;
+            let Some(packet) = source.format.next_packet().map_err(damaged)? else {
+                if source.frames == 0 || source.declared.is_some_and(|n| source.frames < n) {
+                    return Err(DecodeError::Malformed);
+                }
+                break;
+            };
+            if packet.track_id != source.track {
+                continue;
+            }
+            let length = packet.data.len() + ADTS_HEADER;
+            if packet.data.is_empty() || length > ADTS_LIMIT {
+                return Err(DecodeError::Malformed);
+            }
+            let [sync, kind, profile, channels] = self.header;
+            let bits = |value: usize| u8::try_from(value & 0xff).unwrap_or_default();
+            piece.extend_from_slice(&[
+                sync,
+                kind,
+                profile,
+                channels | bits(length >> 11),
+                bits(length >> 3),
+                bits((length & 7) << 5) | 0x1f,
+                0xfc,
+            ]);
+            piece.extend_from_slice(&packet.data);
+            // A low-complexity packet is 1024 frames.
+            source.frames += 1024;
+        }
+        Ok((!piece.is_empty()).then_some(piece))
     }
 }
 
