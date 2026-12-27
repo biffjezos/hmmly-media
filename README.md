@@ -6,7 +6,7 @@ resampling and codecs, document extraction, later video. Models live in
 
 | Crate | Status |
 |---|---|
-| `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, the `FMSKPCM1` upload format, file decoding (feature `decode`: WAV, FLAC, MP3, Ogg Vorbis, AAC and MP4/M4A), EnCodec input conversion, spectrograms (whole or piece by piece) |
+| `hmmly-audio` | streaming resampling, mono to stereo, `EnCodec` 48 kHz framing, WAV output, the `FMSKPCM1` upload format, file decoding (feature `decode`: WAV, FLAC, MP3, Ogg Vorbis, AAC and MP4/M4A; whether a file holds video), EnCodec input conversion, spectrograms (whole or piece by piece) |
 | `hmmly-codec-tokens` | the `FSCODEC1` token file and its training chunks |
 | `hmmly-dataset` | audio dataset manifest, file name parsing, train/validation/test split, conditioning |
 | `hmmly-pseudorandom` | repeatable pseudo-random numbers, never for secrets (see below) |

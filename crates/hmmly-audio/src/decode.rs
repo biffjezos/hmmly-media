@@ -108,6 +108,90 @@ fn contained<T>(run: impl FnOnce() -> Result<T, DecodeError>) -> Result<T, Decod
     panic::catch_unwind(AssertUnwindSafe(run)).unwrap_or(Err(DecodeError::Malformed))
 }
 
+/// The readers' own look at a source: its container and tracks.
+fn probe(source: Box<dyn MediaSource>, hint: &Hint) -> Result<Box<dyn FormatReader>, DecodeError> {
+    let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
+    symphonia::default::get_probe()
+        .probe(
+            hint,
+            stream,
+            FormatOptions::default(),
+            MetadataOptions::default(),
+        )
+        .map_err(|e| match e {
+            Error::IoError(e) if e.kind() != io::ErrorKind::UnexpectedEof => DecodeError::Io(e),
+            _ => DecodeError::Unsupported,
+        })
+}
+
+/// Whether a file holds a video track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoTrack {
+    /// It has one.
+    Yes,
+    /// It is a readable file with audio or subtitle tracks only.
+    No,
+    /// It cannot be told. Treat such a file as one that may hold video.
+    Unknown,
+}
+
+/// Whether the file in `source` holds a video track, told by its content and
+/// not its name, without decoding anything. The track list of an MP4 file may
+/// be at its end, so `source` must be the whole file.
+///
+/// [`VideoTrack::No`] is the answer only for a WAV, FLAC, MP3, AAC, Ogg or MP4
+/// file that is read and whose every track is audio or subtitles. Anything
+/// else (`WebM`, AVI, a track of an unknown kind, a damaged file, a read that
+/// fails) is [`VideoTrack::Unknown`]. Data appended after the file's own end is
+/// not looked at.
+#[must_use]
+pub fn video_track(source: impl Read + Seek + Send + Sync + 'static) -> VideoTrack {
+    contained(|| {
+        let mut source = Source::new(source).map_err(DecodeError::Io)?;
+        let begin = source.stream_position().map_err(DecodeError::Io)?;
+        let mut start = Vec::new();
+        (&mut source)
+            .take(12)
+            .read_to_end(&mut start)
+            .map_err(DecodeError::Io)?;
+        source
+            .seek(SeekFrom::Start(begin))
+            .map_err(DecodeError::Io)?;
+        // The readers search for their data, so they would also find audio
+        // frames inside a container that they do not know.
+        if !starts_like_a_read_format(&start) {
+            return Ok(VideoTrack::Unknown);
+        }
+        let format = probe(Box::new(source), &Hint::new())?;
+        let mut answer = VideoTrack::Unknown;
+        for track in format.tracks() {
+            match track.codec_params {
+                Some(CodecParameters::Video(_)) => return Ok(VideoTrack::Yes),
+                Some(CodecParameters::Audio(_) | CodecParameters::Subtitle(_)) => {
+                    answer = VideoTrack::No;
+                }
+                _ => return Ok(VideoTrack::Unknown),
+            }
+        }
+        Ok(answer)
+    })
+    .unwrap_or(VideoTrack::Unknown)
+}
+
+/// Whether a file's first bytes are those of a container or stream read here.
+fn starts_like_a_read_format(start: &[u8]) -> bool {
+    matches!(
+        start,
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..]
+            | [b'f', b'L', b'a', b'C', ..]
+            | [b'O', b'g', b'g', b'S', ..]
+            | [_, _, _, _, b'f', b't', b'y', b'p', ..]
+            | [b'I', b'D', b'3', ..]
+            // MPEG audio and ADTS frames.
+            | [0xff, 0xe0..=0xff, ..]
+    )
+}
+
 /// An open audio stream. Read it with [`Decoder::next_chunk`].
 pub struct Decoder {
     format: Box<dyn FormatReader>,
@@ -181,18 +265,7 @@ impl Decoder {
         if start == MATROSKA {
             return Err(DecodeError::Matroska);
         }
-        let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
-        let format = symphonia::default::get_probe()
-            .probe(
-                hint,
-                stream,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
-            .map_err(|e| match e {
-                Error::IoError(e) if e.kind() != io::ErrorKind::UnexpectedEof => DecodeError::Io(e),
-                _ => DecodeError::Unsupported,
-            })?;
+        let format = probe(source, hint)?;
         let track = format
             .default_track(TrackType::Audio)
             .ok_or(DecodeError::Unsupported)?;

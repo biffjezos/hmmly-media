@@ -1,7 +1,7 @@
 //! Decoding real files, whole, cut short and damaged.
 #![cfg(feature = "decode")]
 
-use hmmly_audio::decode::{DecodeError, Decoder};
+use hmmly_audio::decode::{DecodeError, Decoder, VideoTrack, video_track};
 
 const FILES: [(&str, &[u8]); 4] = [
     ("wav", include_bytes!("data/tone.wav")),
@@ -86,6 +86,64 @@ fn low_rate_aac_is_read_and_marked() {
     assert!(!decode(low.to_vec()).unwrap().is_empty());
     for (name, bytes) in AAC.into_iter().chain(FILES) {
         assert!(!open(bytes).unwrap().may_be_he_aac(), "{name}");
+    }
+}
+
+fn has_video(bytes: &[u8]) -> VideoTrack {
+    video_track(std::io::Cursor::new(bytes.to_vec()))
+}
+
+#[test]
+fn audio_files_have_no_video_track() {
+    let more: [&[u8]; 4] = [
+        include_bytes!("data/low.m4a"),
+        include_bytes!("data/he.m4a"),
+        include_bytes!("data/opus.ogg"),
+        include_bytes!("data/opus.mp4"),
+    ];
+    for bytes in FILES.into_iter().chain(AAC).map(|f| f.1).chain(more) {
+        let expected = if bytes == AAC[1].1 {
+            VideoTrack::Yes
+        } else {
+            VideoTrack::No
+        };
+        assert_eq!(has_video(bytes), expected, "{:?}", &bytes[..12]);
+    }
+}
+
+#[test]
+fn a_video_is_never_taken_for_audio() {
+    // The index is at the end of the file, and the video codec has no decoder.
+    let late = include_bytes!("data/video-late-index.mp4");
+    assert_eq!(has_video(late), VideoTrack::Yes);
+    for bytes in [
+        &include_bytes!("data/video-unknown.mp4")[..],
+        include_bytes!("data/video.ogv"),
+        include_bytes!("data/video.webm"),
+        include_bytes!("data/video.avi"),
+        include_bytes!("data/video.mpg"),
+        include_bytes!("data/video.ts"),
+        include_bytes!("data/opus.webm"),
+        &late[..late.len() / 2],
+        b"",
+        b"not a file of any kind",
+    ] {
+        assert_eq!(
+            has_video(bytes),
+            VideoTrack::Unknown,
+            "{:?}",
+            &bytes[..bytes.len().min(12)]
+        );
+    }
+}
+
+#[test]
+fn damaged_videos_never_say_no_by_panicking() {
+    let bytes = include_bytes!("data/tone.mp4");
+    for at in 0..bytes.len() {
+        let mut damaged = bytes.to_vec();
+        damaged[at] ^= 0x55;
+        let _ = has_video(&damaged);
     }
 }
 
