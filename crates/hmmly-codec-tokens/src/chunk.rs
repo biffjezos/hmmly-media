@@ -67,10 +67,9 @@ pub fn chunks_with_size(
     tokens: SpecialTokens,
     chunk_frames: usize,
 ) -> Result<Vec<Chunk>, TokenError> {
-    let SpecialTokens { bos, eos, pad, vocabulary_size } = tokens;
+    let SpecialTokens {\n        bos,\n        eos,\n        pad,\n        vocabulary_size,\n    } = tokens;
     if chunk_frames == 0
-        || [bos, eos, pad].iter().any(|&id| id < crate::CODEBOOK_SIZE || u32::from(id) >= vocabulary_size)
-        || bos == eos || bos == pad || eos == pad
+        || [bos, eos, pad]\n            .iter()\n            .any(|&id| id < crate::CODEBOOK_SIZE || u32::from(id) >= vocabulary_size)\n        || bos == eos\n        || bos == pad\n        || eos == pad
     {
         return Err(TokenError::Tokens);
     }
@@ -86,9 +85,9 @@ pub fn chunks_with_size(
     let mut out = Vec::with_capacity(total.div_ceil(chunk_frames));
     let mut first = 0;
     for (index, frames) in flat.chunks(chunk_frames).enumerate() {
-        let start = index.checked_mul(chunk_frames).ok_or(TokenError::TooLarge)?;
-        let end = start.checked_add(frames.len()).ok_or(TokenError::TooLarge)?;
-        while spans.get(first).is_some_and(|&(at, len, _)| at + len <= start) {
+        let start = index\n            .checked_mul(chunk_frames)\n            .ok_or(TokenError::TooLarge)?;
+        let end = start\n            .checked_add(frames.len())\n            .ok_or(TokenError::TooLarge)?;
+        while spans\n            .get(first)\n            .is_some_and(|&(at, len, _)| at + len <= start)\n        {
             first += 1;
         }
         let mut chunk = Chunk {
@@ -111,7 +110,7 @@ pub fn chunks_with_size(
         chunk.labels.push([eos; CODEBOOKS]);
         chunk.loss_mask.push(0);
         for &(at, len, scale) in spans[first..].iter().take_while(|s| s.0 < end) {
-            chunk.segment_boundaries.push(narrow(at.saturating_sub(start))?);
+            chunk\n                .segment_boundaries\n                .push(narrow(at.saturating_sub(start))?);
             chunk.segment_start_frames.push(at as u64);
             chunk.segment_frame_counts.push(narrow(len)?);
             chunk.segment_scales.push(scale);
@@ -130,22 +129,22 @@ mod tests {
         TokenFile {
             sample_count: 48_000,
             segments: vec![
-                Segment { scale: 0.5, frames: vec![[1; CODEBOOKS]; 4] },
-                Segment { scale: 0.75, frames: vec![[2; CODEBOOKS]; 5] },
+                Segment {\n                    scale: 0.5,\n                    frames: vec![[1; CODEBOOKS]; 4],\n                },
+                Segment {\n                    scale: 0.75,\n                    frames: vec![[2; CODEBOOKS]; 5],\n                },
             ],
         }
     }
 
     fn tokens() -> SpecialTokens {
-        SpecialTokens { bos: 1024, eos: 1025, pad: 1026, vocabulary_size: 1027 }
+        SpecialTokens {\n            bos: 1024,\n            eos: 1025,\n            pad: 1026,\n            vocabulary_size: 1027,\n        }
     }
 
     #[test]
     fn custom_size_keeps_final_partial_chunk_and_metadata() {
         let chunks = chunks_with_size(&file(), tokens(), 4).unwrap();
         assert_eq!(chunks.len(), 3);
-        assert_eq!(chunks.iter().map(|c| c.frame_count).collect::<Vec<_>>(), [4, 4, 1]);
-        assert_eq!(chunks.iter().map(|c| c.start_frame).collect::<Vec<_>>(), [0, 4, 8]);
+        assert_eq!(\n            chunks.iter().map(|c| c.frame_count).collect::<Vec<_>>(),\n            [4, 4, 1]\n        );
+        assert_eq!(\n            chunks.iter().map(|c| c.start_frame).collect::<Vec<_>>(),\n            [0, 4, 8]\n        );
         assert_eq!(chunks.iter().filter(|c| c.is_final).count(), 1);
         assert!(!chunks[0].is_final);
         assert!(!chunks[1].is_final);
@@ -180,15 +179,15 @@ mod tests {
         f.segments[0].frames = vec![[1; CODEBOOKS]; 301];
         f.segments[1].frames = vec![[2; CODEBOOKS]; 5];
         let result = chunks(&f, tokens()).unwrap();
-        assert_eq!(result.iter().map(|c| c.frame_count).collect::<Vec<_>>(), [300, 6]);
+        assert_eq!(\n            result.iter().map(|c| c.frame_count).collect::<Vec<_>>(),\n            [300, 6]\n        );
         assert!(result[1].is_final);
     }
 
     #[test]
     fn zero_size_and_invalid_special_tokens_are_rejected() {
-        assert!(matches!(chunks_with_size(&file(), tokens(), 0), Err(TokenError::Tokens)));
+        assert!(matches!(\n            chunks_with_size(&file(), tokens(), 0),\n            Err(TokenError::Tokens)\n        ));
         let mut bad = tokens();
         bad.pad = bad.bos;
-        assert!(matches!(chunks_with_size(&file(), bad, 4), Err(TokenError::Tokens)));
+        assert!(matches!(\n            chunks_with_size(&file(), bad, 4),\n            Err(TokenError::Tokens)\n        ));
     }
 }
