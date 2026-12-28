@@ -1,5 +1,6 @@
 //! The `FSCODEC1` token file: the codebook ids of `EnCodec` 48 kHz stereo at
-//! 6 kbps, segment by segment, and their chunks for training.
+//! 6 kbps and 150 codec frames per second, segment by segment, and their chunks
+//! for training. The frame rate is fixed by the supported codec architecture.
 //!
 //! A file is the magic `FSCODEC1`, the header length (`u32`, little-endian), a
 //! JSON header and the ids of each segment, codebook by codebook, as
