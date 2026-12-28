@@ -49,6 +49,10 @@ pub struct Chunk {
 }
 
 /// Cut a recording into the default 300-frame chunks.
+///
+/// # Errors
+///
+/// Returns the same errors as [`chunks_with_size`].
 pub fn chunks(file: &TokenFile, tokens: SpecialTokens) -> Result<Vec<Chunk>, TokenError> {
     chunks_with_size(file, tokens, FRAMES_PER_CHUNK)
 }
