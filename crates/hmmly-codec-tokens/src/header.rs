@@ -2,15 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CODEBOOK_SIZE, CODEBOOKS, TokenError, valid_scale};
+use crate::{CODEBOOK_SIZE, CODEBOOKS, FRAME_RATE, SAMPLE_RATE, CHANNELS, TokenError, valid_scale};
 
 const CODEC_ID: &str = "facebook/encodec_48khz";
 const CODEC_PACKAGE: &str = "hmmly-ml";
 const NORMALIZATION: &str = "per-segment-rms-scale";
 const BANDWIDTH_KBPS: f32 = 6.0;
-const SAMPLE_RATE: u32 = 48_000;
-const CHANNELS: u16 = 2;
-const FRAME_RATE: u32 = 150;
 const FORMAT_VERSION: u32 = 1;
 const SEGMENT_SECONDS: f32 = 1.0;
 const OVERLAP_FRACTION: f32 = 0.01;
