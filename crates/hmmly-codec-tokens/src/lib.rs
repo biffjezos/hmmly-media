@@ -14,7 +14,7 @@ use std::io::{self, Read, Write};
 mod chunk;
 mod header;
 
-pub use chunk::{Chunk, FRAMES_PER_CHUNK, SpecialTokens, chunks};
+pub use chunk::{Chunk, FRAMES_PER_CHUNK, SpecialTokens, chunks, chunks_with_size};
 
 use header::{Header, HeaderSegment};
 
@@ -22,6 +22,12 @@ use header::{Header, HeaderSegment};
 pub const CODEBOOKS: usize = 4;
 /// Every id is below this.
 pub const CODEBOOK_SIZE: u16 = 1024;
+/// EnCodec 48 kHz stereo sample rate, fixed by the codec architecture.
+pub const SAMPLE_RATE: u32 = 48_000;
+/// EnCodec codec frames per second, fixed by the codec architecture and token format.
+pub const FRAME_RATE: u32 = 150;
+/// Channels in the supported EnCodec architecture.
+pub const CHANNELS: u16 = 2;
 
 const MAGIC: &[u8; 8] = b"FSCODEC1";
 /// Bytes of one frame in the file.
