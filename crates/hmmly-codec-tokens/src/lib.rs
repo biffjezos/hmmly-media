@@ -1,5 +1,6 @@
 //! The `FSCODEC1` token file: the codebook ids of `EnCodec` 48 kHz stereo at
-//! 6 kbps, segment by segment, and their chunks for training.
+//! 6 kbps and 150 codec frames per second, segment by segment, and their chunks
+//! for training. The frame rate is fixed by the supported codec architecture.
 //!
 //! A file is the magic `FSCODEC1`, the header length (`u32`, little-endian), a
 //! JSON header and the ids of each segment, codebook by codebook, as
@@ -14,7 +15,7 @@ use std::io::{self, Read, Write};
 mod chunk;
 mod header;
 
-pub use chunk::{Chunk, FRAMES_PER_CHUNK, SpecialTokens, chunks};
+pub use chunk::{Chunk, FRAMES_PER_CHUNK, SpecialTokens, chunks, chunks_with_size};
 
 use header::{Header, HeaderSegment};
 
@@ -22,6 +23,12 @@ use header::{Header, HeaderSegment};
 pub const CODEBOOKS: usize = 4;
 /// Every id is below this.
 pub const CODEBOOK_SIZE: u16 = 1024;
+/// `EnCodec` 48 kHz stereo sample rate, fixed by the codec architecture.
+pub const SAMPLE_RATE: u32 = 48_000;
+/// `EnCodec` codec frames per second, fixed by the codec architecture and token format.
+pub const FRAME_RATE: u32 = 150;
+/// Channels in the supported `EnCodec` architecture.
+pub const CHANNELS: u16 = 2;
 
 const MAGIC: &[u8; 8] = b"FSCODEC1";
 /// Bytes of one frame in the file.
