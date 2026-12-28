@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CODEBOOK_SIZE, CODEBOOKS, FRAME_RATE, SAMPLE_RATE, CHANNELS, TokenError, valid_scale};
+use crate::{CHANNELS, CODEBOOK_SIZE, CODEBOOKS, FRAME_RATE, SAMPLE_RATE, TokenError, valid_scale};
 
 const CODEC_ID: &str = "facebook/encodec_48khz";
 const CODEC_PACKAGE: &str = "hmmly-ml";
