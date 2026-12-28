@@ -23,11 +23,11 @@ use header::{Header, HeaderSegment};
 pub const CODEBOOKS: usize = 4;
 /// Every id is below this.
 pub const CODEBOOK_SIZE: u16 = 1024;
-/// EnCodec 48 kHz stereo sample rate, fixed by the codec architecture.
+/// `EnCodec` 48 kHz stereo sample rate, fixed by the codec architecture.
 pub const SAMPLE_RATE: u32 = 48_000;
-/// EnCodec codec frames per second, fixed by the codec architecture and token format.
+/// `EnCodec` codec frames per second, fixed by the codec architecture and token format.
 pub const FRAME_RATE: u32 = 150;
-/// Channels in the supported EnCodec architecture.
+/// Channels in the supported `EnCodec` architecture.
 pub const CHANNELS: u16 = 2;
 
 const MAGIC: &[u8; 8] = b"FSCODEC1";
